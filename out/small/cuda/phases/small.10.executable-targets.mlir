@@ -1,0 +1,106 @@
+#executable_target_cuda_nvptx_fb = #hal.executable.target<"cuda", "cuda-nvptx-fb", {iree_codegen.target_info = #iree_gpu.target<arch = "sm_120", features = "+ptx87", wgp = <compute = fp64|fp32|fp16|int64|int32|int16|int8, storage = b64|b32|b16|b8, subgroup = shuffle|arithmetic, dot = dp4xi8toi32, mma = [<NV_MMA_SYNC_F32_16x8x16_F16>, <NV_MMA_SYNC_F16_16x8x16_F16>, <NV_MMA_SYNC_F32_16x8x16_BF16>, <NV_MMA_SYNC_F32_16x8x32_F8E4M3FN>, <NV_MMA_SYNC_F32_16x8x32_F8E5M2>, <NV_WMMA_F32_16x16x16_F16>, <NV_WMMA_F16_16x16x16_F16>], subgroup_size_choices = [32], max_workgroup_sizes = [1024, 1024, 64], max_thread_count_per_workgroup = 1024, max_workgroup_memory_bytes = 101376, max_workgroup_counts = [2147483647, 65535, 65535]>>}>
+#pipeline_layout = #hal.pipeline.layout<bindings = [#hal.pipeline.binding<storage_buffer, "ReadOnly|Indirect">, #hal.pipeline.binding<storage_buffer, Indirect>], flags = Indirect>
+#device_target_cuda = #hal.device.target<"cuda", [#executable_target_cuda_nvptx_fb]> : !hal.device
+module attributes {stream.affinity.default = #hal.device.affinity<@__device_0>} {
+  util.global private @__device_0 = #device_target_cuda
+  hal.executable private @main_dispatch_0 {
+    hal.executable.variant public @cuda_nvptx_fb target(#executable_target_cuda_nvptx_fb) {
+      hal.executable.export public @main_dispatch_0_matmul_1x2x4_f32 ordinal(0) layout(#pipeline_layout) count(%arg0: !hal.device) -> (index, index, index) {
+        %c1 = arith.constant 1 : index
+        hal.return %c1, %c1, %c1 : index, index, index
+      } <workgroup_size = [32 : index, 1 : index, 1 : index], subgroup_size = 32>
+      builtin.module {
+        llvm.mlir.global private constant @__constant_4x2xf32(dense<[[1.000000e+00, -1.000000e+00], [2.000000e+00, -2.000000e+00], [3.000000e+00, -3.000000e+00], [4.000000e+00, -4.000000e+00]]> : tensor<4x2xf32>) {addr_space = 4 : i32, alignment = 64 : i64} : !llvm.array<4 x array<2 x f32>>
+        llvm.func @main_dispatch_0_matmul_1x2x4_f32(%arg0: !llvm.ptr<1> {llvm.align = 16 : i32, llvm.noalias, llvm.nonnull, llvm.noundef, llvm.readonly}, %arg1: !llvm.ptr<1> {llvm.align = 16 : i32, llvm.noalias, llvm.nonnull, llvm.noundef}) attributes {gpu.known_block_size = array<i32: 32, 1, 1>} {
+          %0 = llvm.mlir.constant(0 : i32) : i32
+          %1 = llvm.mlir.poison : vector<1xf32>
+          %2 = llvm.mlir.poison : vector<4xf32>
+          %3 = llvm.mlir.constant(64 : i64) : i64
+          %4 = llvm.mlir.constant(true) : i1
+          %5 = llvm.mlir.addressof @__constant_4x2xf32 : !llvm.ptr<4>
+          %6 = llvm.mlir.constant(0.000000e+00 : f32) : f32
+          %7 = llvm.mlir.constant(32 : i32) : i32
+          %8 = llvm.mlir.constant(2 : i32) : i32
+          %9 = llvm.mlir.constant(3 : i64) : i64
+          %10 = llvm.mlir.constant(1 : i64) : i64
+          %11 = llvm.mlir.constant(0 : i64) : i64
+          %12 = llvm.mlir.constant(5.000000e-01 : f32) : f32
+          %13 = llvm.mlir.constant(2 : i64) : i64
+          %14 = llvm.mlir.constant(4 : i64) : i64
+          %15 = nvvm.read.ptx.sreg.tid.x range <i32, 0, 32> : i32
+          %16 = llvm.sext %15 : i32 to i64
+          llvm.intr.assume %4 ["align"(%arg0, %3 : !llvm.ptr<1>, i64)] : i1
+          llvm.intr.assume %4 ["align"(%arg1, %3 : !llvm.ptr<1>, i64)] : i1
+          %17 = llvm.trunc %16 : i64 to i32
+          llvm.br ^bb1(%17 : i32)
+        ^bb1(%18: i32):  // 2 preds: ^bb0, ^bb2
+          %19 = llvm.icmp "slt" %18, %8 : i32
+          llvm.cond_br %19, ^bb2, ^bb3
+        ^bb2:  // pred: ^bb1
+          %20 = llvm.zext %18 : i32 to i64
+          %21 = llvm.mul %11, %14 : i64
+          %22 = llvm.add %21, %11 : i64
+          %23 = llvm.getelementptr %arg0[%22] : (!llvm.ptr<1>, i64) -> !llvm.ptr<1>, f32
+          %24 = llvm.load %23 <alignment = 4> : !llvm.ptr<1> -> vector<4xf32>
+          %25 = llvm.mul %11, %13 : i64
+          %26 = llvm.add %25, %20 : i64
+          %27 = llvm.getelementptr %5[%26] : (!llvm.ptr<4>, i64) -> !llvm.ptr<4>, f32
+          %28 = llvm.load %27 <alignment = 4> : !llvm.ptr<4> -> vector<1xf32>
+          %29 = llvm.mul %10, %13 : i64
+          %30 = llvm.add %29, %20 : i64
+          %31 = llvm.getelementptr %5[%30] : (!llvm.ptr<4>, i64) -> !llvm.ptr<4>, f32
+          %32 = llvm.load %31 <alignment = 4> : !llvm.ptr<4> -> vector<1xf32>
+          %33 = llvm.mul %13, %13 : i64
+          %34 = llvm.add %33, %20 : i64
+          %35 = llvm.getelementptr %5[%34] : (!llvm.ptr<4>, i64) -> !llvm.ptr<4>, f32
+          %36 = llvm.load %35 <alignment = 4> : !llvm.ptr<4> -> vector<1xf32>
+          %37 = llvm.mul %9, %13 : i64
+          %38 = llvm.add %37, %20 : i64
+          %39 = llvm.getelementptr %5[%38] : (!llvm.ptr<4>, i64) -> !llvm.ptr<4>, f32
+          %40 = llvm.load %39 <alignment = 4> : !llvm.ptr<4> -> vector<1xf32>
+          %41 = llvm.extractelement %28[%11 : i64] : vector<1xf32>
+          %42 = llvm.extractelement %32[%11 : i64] : vector<1xf32>
+          %43 = llvm.extractelement %36[%11 : i64] : vector<1xf32>
+          %44 = llvm.extractelement %40[%11 : i64] : vector<1xf32>
+          %45 = llvm.insertelement %41, %2[%11 : i64] : vector<4xf32>
+          %46 = llvm.insertelement %42, %45[%10 : i64] : vector<4xf32>
+          %47 = llvm.insertelement %43, %46[%13 : i64] : vector<4xf32>
+          %48 = llvm.insertelement %44, %47[%9 : i64] : vector<4xf32>
+          %49 = llvm.fmul %24, %48 : vector<4xf32>
+          %50 = llvm.intr.vector.reduce.fadd(%12, %49) : (f32, vector<4xf32>) -> f32
+          %51 = llvm.intr.maximum(%50, %6) : (f32, f32) -> f32
+          %52 = llvm.insertelement %51, %1[%0 : i32] : vector<1xf32>
+          %53 = llvm.mul %11, %13 : i64
+          %54 = llvm.add %53, %20 : i64
+          %55 = llvm.getelementptr %arg1[%54] : (!llvm.ptr<1>, i64) -> !llvm.ptr<1>, f32
+          llvm.store %52, %55 <alignment = 4> : vector<1xf32>, !llvm.ptr<1>
+          %56 = llvm.add %18, %7 overflow<nsw> : i32
+          llvm.br ^bb1(%56 : i32)
+        ^bb3:  // pred: ^bb1
+          llvm.return
+        }
+      }
+    }
+  }
+  util.func public @main(%arg0: !hal.buffer_view) -> !hal.buffer_view attributes {iree.abi.stub, iree.reflection = {iree.abi.declaration = "sync func @main(%input0: tensor<1x4xf32>) -> (%output0: tensor<1x2xf32>)"}} {
+    %c0 = arith.constant 0 : index
+    %c8 = arith.constant 8 : index
+    %c16 = arith.constant 16 : index
+    %c4 = arith.constant 4 : index
+    %c1 = arith.constant 1 : index
+    %element_type_f32 = hal.element_type<f32> : i32
+    %dense_row_major = hal.encoding_type<dense_row_major> : i32
+    hal.buffer_view.assert<%arg0 : !hal.buffer_view> message("input0") shape([%c1, %c4]) type(%element_type_f32) encoding(%dense_row_major)
+    %0 = stream.tensor.import on(#hal.device.affinity<@__device_0>) %arg0 : !hal.buffer_view -> tensor<1x4xf32> in !stream.resource<external>{%c16}
+    %result, %result_timepoint = stream.resource.alloca uninitialized on(#hal.device.affinity<@__device_0>) : !stream.resource<external>{%c8} => !stream.timepoint
+    %1 = stream.cmd.execute on(#hal.device.affinity<@__device_0>) await(%result_timepoint) => with(%0 as %arg1: !stream.resource<external>{%c16}, %result as %arg2: !stream.resource<external>{%c8}) {
+      stream.cmd.dispatch @main_dispatch_0::@cuda_nvptx_fb::@main_dispatch_0_matmul_1x2x4_f32 {
+        ro %arg1[%c0 for %c16] : !stream.resource<external>{%c16},
+        wo %arg2[%c0 for %c8] : !stream.resource<external>{%c8}
+      }
+    } => !stream.timepoint
+    %2 = stream.timepoint.await %1 => %result : !stream.resource<external>{%c8}
+    %3 = stream.tensor.export on(#hal.device.affinity<@__device_0>) %2 : tensor<1x2xf32> in !stream.resource<external>{%c8} -> !hal.buffer_view
+    util.return %3 : !hal.buffer_view
+  }
+}

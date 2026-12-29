@@ -1,0 +1,29 @@
+# Passes I have covered, one name per line. run.sh adds a star to their file names.
+# Add a name here when you finish a pass, then run ./run.sh again.
+
+# flow
+FormDispatchRegions
+ConvertDispatchRegionsToWorkgroups
+MaterializeDefaultWorkgroupCountRegion
+OutlineDispatchRegions
+
+# stream
+ConvertToStream
+EncodeHostTensors
+RefineUsage
+ScheduleExecution
+ScheduleConcurrency
+
+# hal
+MaterializeInterfaces
+ConvertToHAL
+OutlineMemoizeRegions
+MaterializeResourceCaches
+MemoizeDeviceQueries
+InitializeDevices
+SerializeTargetExecutables
+LinkAllExecutables
+
+# vm
+Conversion
+GlobalInitialization

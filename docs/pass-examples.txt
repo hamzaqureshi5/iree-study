@@ -1,0 +1,1277 @@
+# A minimal before/after example for each pass.
+# run.sh copies these to the end of every file in out/<model>/<target>/passes/
+# Format:  "@@ PassName | which model the example is from", then the example
+# (IN SHORT, CONCEPT, BEFORE, AFTER) and a short description of it (WHAT CHANGED, WHY IT CHANGED).
+# The IR is shortened: long types, devices and names are cut.
+
+# ---- Phase 5: dispatch creation ----
+@@ ElementwiseOpFusion | mnist
+IN SHORT: two small loops become one loop.
+CONCEPT:
+  An elementwise operation computes each output value from the input values at the same position.
+  Two such operations in a row can share one loop: compute both steps for a value, then move on.
+  This is called fusion. It saves the temporary tensor between them.
+BEFORE:
+  %a = linalg.generic ins(%x, %bias) { arith.addf }        // loop 1: add
+  %b = linalg.generic ins(%a)        { arith.maximumf }    // loop 2: relu
+AFTER:
+  %b = linalg.generic ins(%x, %bias) { arith.addf, arith.maximumf }    // one loop
+WHAT CHANGED:
+  1. The add loop and the relu loop became one loop.
+  2. %a is gone: each value is added and then goes straight into relu.
+WHY IT CHANGED:
+  - Two loops need memory for %a between them, and go over the data twice.
+  - One loop needs no extra memory and goes over the data once.
+@@ BubbleUpExpandShapes | small
+IN SHORT: move the reshape out of the way, so two operations can be fused.
+CONCEPT:
+  A reshape (expand_shape, collapse_shape) changes only the shape, not the data.
+  But when it sits between two operations, their loops no longer match, so they cannot be fused.
+  The order can be swapped safely, so the reshape is moved away from the compute operations.
+BEFORE:
+  %m = linalg.matmul ...                  -> tensor<1x2xf32>
+  %c = tensor.collapse_shape %m           -> tensor<2xf32>      // reshape is in between
+  %r = linalg.generic ins(%c) {add, relu} -> tensor<2xf32>
+AFTER:
+  %m = linalg.matmul ...                  -> tensor<1x2xf32>
+  %r = linalg.generic ins(%m) {add, relu} -> tensor<1x2xf32>    // directly connected
+  %c = tensor.collapse_shape %r           -> tensor<2xf32>      // reshape moved down
+WHAT CHANGED:
+  1. collapse_shape moved from before the add/relu to after it.
+  2. The add/relu now works on 1x2 instead of 2. The values are the same.
+  3. matmul and add/relu are now directly connected, so they can be fused.
+WHY IT CHANGED:
+  - A reshape between two operations stops them from being fused.
+  - With the reshape out of the way, matmul and add/relu can go into one kernel.
+@@ SinkReshapes | mnist
+IN SHORT: move the reshape down, so two operations can be fused.
+CONCEPT:
+  A reshape changes only the shape, not the data, but it blocks fusion when it is in between.
+  The previous passes move some reshapes away. This one moves others down, below the next operation.
+BEFORE:
+  %v = linalg.vecmat ...            -> tensor<10xf32>
+  %e = tensor.expand_shape %v       -> tensor<1x10xf32>     // reshape is in between
+  %r = linalg.generic ins(%e) {add} -> tensor<1x10xf32>
+AFTER:
+  %v = linalg.vecmat ...            -> tensor<10xf32>
+  %r = linalg.generic ins(%v) {add} -> tensor<10xf32>       // directly connected
+  %e = tensor.expand_shape %r       -> tensor<1x10xf32>     // reshape moved down
+WHAT CHANGED:
+  1. expand_shape moved from before the add to after it.
+  2. The add now works on 10 instead of 1x10. The values are the same.
+  3. vecmat and add are now directly connected, so they can be fused.
+WHY IT CHANGED:
+  - A reshape between two operations stops them from being fused.
+  - With the reshape out of the way, vecmat and add can go into one kernel.
+@@ FormDispatchRegions | small
+IN SHORT: choose which operations go into the same kernel.
+CONCEPT:
+  A dispatch is one piece of work that the device runs as one kernel.
+  IREE looks for a main operation (the root, such as matmul) and adds neighbours that can share its loops.
+  Bigger kernels mean fewer launches and less memory traffic, but only if the operations fit together.
+BEFORE:
+  %m = linalg.matmul ins(%in, %weights)
+  %r = linalg.generic ins(%m) {add, relu}
+AFTER:
+  %r = flow.dispatch.region {                   // one kernel holds both
+    %m = linalg.matmul ins(%in, %weights)
+    %g = linalg.generic ins(%m) {add, relu}
+    flow.return %g
+  }
+WHAT CHANGED:
+  1. matmul was picked as the main operation.
+  2. add/relu uses its result, so both went into one flow.dispatch.region.
+  3. This region will become one kernel.
+WHY IT CHANGED:
+  - Two separate kernels would need two launches, and memory to pass %m between them.
+  - One kernel does both with one launch.
+@@ CloneProducersIntoDispatchRegions | parallel
+IN SHORT: copy cheap values into the kernel, so they are not inputs.
+CONCEPT:
+  A producer is an operation that creates a value another one uses.
+  Everything a kernel uses from outside becomes an input buffer.
+  For cheap producers, making the value again inside is better than passing a buffer.
+BEFORE:
+  %zero = arith.constant 0.0
+  %e = tensor.empty()
+  %f = linalg.fill ins(%zero) outs(%e)
+  %r = flow.dispatch.region {
+    linalg.matmul ins(%a, %b) outs(%f)          // uses %f from outside
+  }
+AFTER:
+  %r = flow.dispatch.region {
+    %zero = arith.constant 0.0                  // now created inside
+    %e = tensor.empty()
+    %f = linalg.fill ins(%zero) outs(%e)
+    linalg.matmul ins(%a, %b) outs(%f)
+  }
+WHAT CHANGED:
+  1. The constant, the empty tensor and the fill were copied into the region.
+  2. The kernel now creates its own zeros, so %f is not needed as an input.
+  3. The copies outside had no users left, so they were removed.
+WHY IT CHANGED:
+  - If the zeros stayed outside, they would need memory and would be passed in as an input.
+  - Creating them inside the kernel costs almost nothing.
+@@ CollapseDimensions | general example, our models do not trigger it
+IN SHORT: several loops become one longer loop.
+CONCEPT:
+  A tensor of 8x16 is stored as 128 values in a row.
+  If an operation does not care about rows and columns, two loops can become one over all values.
+BEFORE:
+  linalg.generic ins(%x : tensor<8x16xf32>) {add}     // 2 loops: 8 and 16
+AFTER:
+  linalg.generic ins(%y : tensor<128xf32>)  {add}     // 1 loop: 8 x 16 = 128
+WHAT CHANGED:
+  1. Two loops (8 and 16) became one loop of 128.
+  2. This is possible because the add treats every element the same way.
+WHY IT CHANGED:
+  - One long loop is easier to split into tiles and to vectorize than two short ones.
+@@ RemoveTensorBarriers | small
+IN SHORT: delete markers that are no longer needed.
+CONCEPT:
+  IREE puts markers at the edges of the computation, to control where reshapes may move.
+  They are only notes for the compiler and never compute anything.
+BEFORE:
+  %0 = hal.tensor.import %arg0
+  %1 = iree_tensor_ext.compute_barrier.start %0
+  %2 = flow.dispatch.region { ... %1 ... }
+AFTER:
+  %0 = hal.tensor.import %arg0
+  %2 = flow.dispatch.region { ... %0 ... }            // marker is gone
+WHAT CHANGED:
+  1. The barrier marker was deleted.
+  2. Its user now takes %0 directly. No computation changed.
+WHY IT CHANGED:
+  - The markers only controlled how earlier passes could move reshapes.
+  - Those passes are finished, and later passes do not need the markers.
+@@ ConvertDispatchRegionsToWorkgroups | parallel
+IN SHORT: give the kernel clear inputs and outputs.
+CONCEPT:
+  A region can still see values around it. A real kernel cannot, because it runs on another device.
+  So the kernel must be isolated: everything it uses comes in as an argument.
+  A workgroup is one part of the kernel's work. Many workgroups can run at the same time.
+BEFORE:
+  %r = flow.dispatch.region {
+    %m = linalg.matmul ins(%a, %b)                    // uses outside values directly
+    flow.return %m
+  }
+AFTER:
+  %r = flow.dispatch.workgroups(%a, %b) = (%arg0: readonly, %arg1: readonly, %arg2: writeonly) {
+    %x = iree_tensor_ext.dispatch.tensor.load %arg0   // read the inputs
+    %y = iree_tensor_ext.dispatch.tensor.load %arg1
+    %m = linalg.matmul ins(%x, %y)
+    iree_tensor_ext.dispatch.tensor.store %m, %arg2   // write the output
+    flow.return
+  }
+WHAT CHANGED:
+  1. %a and %b are now listed as inputs of the kernel.
+  2. Inputs are readonly and the output is writeonly.
+  3. The kernel loads its inputs, computes, and stores the result. It uses nothing from outside.
+WHY IT CHANGED:
+  - The kernel will be compiled separately and run on the device.
+  - It cannot see values in the host function, so everything must come in through its arguments.
+@@ ConvertTensorToFlow | mnist, branch
+IN SHORT: turn the reshapes and slices outside kernels into flow ops.
+CONCEPT:
+  Not every operation becomes a kernel. Some only change the shape, or copy a part of a tensor.
+  The host handles these with flow.tensor ops. A reshape costs nothing, an update is a copy.
+BEFORE:
+  %1 = tensor.collapse_shape %0 : tensor<1x28x28x1xf32> into tensor<784xf32>
+  %6 = tensor.insert_slice %3 into %2[32, 0]
+AFTER:
+  %1 = flow.tensor.reshape %0 : tensor<1x28x28x1xf32> -> tensor<784xf32>
+  %6 = flow.tensor.update %3, %2[%c32, %c0]
+WHAT CHANGED:
+  1. collapse_shape became flow.tensor.reshape: same data, new shape.
+  2. insert_slice became flow.tensor.update: writes %3 into %2, starting at row 32.
+WHY IT CHANGED:
+  - These operations run outside the kernels, so the host must handle them.
+  - The stream phase knows how to translate flow ops, but not these tensor ops.
+@@ MaterializeDefaultWorkgroupCountRegion | parallel
+IN SHORT: add a place for the number of workgroups.
+CONCEPT:
+  The work of a kernel is split into workgroups in a 3D grid: x, y and z.
+  The host must give this number when it launches the kernel.
+  count() is a small function on the host side that calculates it.
+BEFORE:
+  %r = flow.dispatch.workgroups(%a, %b) { ... }
+AFTER:
+  %r = flow.dispatch.workgroups(%a, %b) { ... }
+    count() -> (index, index, index) {
+      %x, %y, %z = iree_tensor_ext.dispatch.workgroup_count_from_slice()   // placeholder
+      flow.return %x, %y, %z
+    }
+WHAT CHANGED:
+  1. A count() region was added. It returns how many workgroups to launch in x, y and z.
+  2. The number is not known yet. Codegen fills it in after choosing the tile size.
+WHY IT CHANGED:
+  - The host launches the kernel, so it must know how many workgroups to start.
+  - The number depends on the tile size, which is chosen later, so a placeholder is used now.
+
+# ---- Phase 6: flow ----
+@@ OutlineDispatchRegions | small
+IN SHORT: move the kernel out of the main function.
+CONCEPT:
+  A program has two kinds of code: host code (decides what to run) and device code (does the math).
+  Until now they were mixed in one function. Outlining separates them:
+  the kernel becomes an executable, and the host keeps only a launch by name.
+BEFORE:
+  util.func @main {
+    %r = flow.dispatch.workgroups(%in) { matmul, add, relu }    // kernel is inside @main
+  }
+AFTER:
+  flow.executable @main_dispatch_0 {
+    func.func @main_dispatch_0 { matmul, add, relu }            // the kernel (device code)
+  }
+  util.func @main {
+    %r = flow.dispatch @main_dispatch_0(%in)                    // only the launch (host code)
+  }
+WHAT CHANGED:
+  1. The kernel body moved out of @main into its own flow.executable.
+  2. @main keeps only a flow.dispatch, which launches the kernel by name.
+WHY IT CHANGED:
+  - The kernel runs on the device and @main runs on the host, so they are compiled differently.
+  - Separate functions make this possible.
+@@ AnnotateDispatches | parallel
+IN SHORT: give the kernel a readable name.
+CONCEPT:
+  Tools such as profilers show only the kernel's name.
+  A name with the operation, sizes and type tells you which part of the model it is.
+BEFORE:
+  func.func @main_dispatch_0
+AFTER:
+  func.func @main_dispatch_0_matmul_512x512x512_f32
+WHAT CHANGED:
+  1. The kernel got a longer name: operation, loop sizes and data type.
+  2. Only the name changed.
+WHY IT CHANGED:
+  - A name like main_dispatch_0 does not tell you what the kernel does.
+  - With the new name, you can recognize it in logs and profiles.
+@@ DeduplicateExecutables | branch
+IN SHORT: two identical kernels become one.
+CONCEPT:
+  Big models repeat the same layer many times, with different data but the same code.
+  The data comes in as arguments, so one kernel can serve all of these layers.
+BEFORE:
+  flow.executable @main_dispatch_0 { matmul 64x64x64 }
+  flow.executable @main_dispatch_1 { matmul 64x64x64 }      // same code again
+  %l = flow.dispatch @main_dispatch_0(%a, %b)
+  %r = flow.dispatch @main_dispatch_1(%b, %a)
+AFTER:
+  flow.executable @main_dispatch_0 { matmul 64x64x64 }      // one copy
+  %l = flow.dispatch @main_dispatch_0(%a, %b)
+  %r = flow.dispatch @main_dispatch_0(%b, %a)
+WHAT CHANGED:
+  1. Both kernels had the same code, so the second one was deleted.
+  2. The second launch now uses the first kernel, with its own inputs.
+WHY IT CHANGED:
+  - Compiling and storing the same kernel twice wastes time and space.
+@@ OutlineConstants | mnist
+IN SHORT: move the weights out of the function into globals.
+CONCEPT:
+  A global is a value that belongs to the module, not to one function call.
+  Weights fit there: they are big, never change, and every call uses them.
+BEFORE:
+  util.func @predict {
+    %w = arith.constant dense<...> : tensor<784x128xf32>
+  }
+AFTER:
+  util.global @weights = dense<...> : tensor<784x128xf32>
+  util.func @predict {
+    %w = util.global.load @weights
+  }
+WHAT CHANGED:
+  1. The weights moved out of the function into a global.
+  2. The function now only loads the global, so the weights are kept between calls.
+WHY IT CHANGED:
+  - Weights do not change between calls, so they should be loaded only once.
+  - A global keeps them ready. A constant inside the function belongs to each call.
+
+# ---- Phase 7: stream ----
+@@ ConvertToStream | small
+IN SHORT: tensors become memory.
+CONCEPT:
+  A tensor is a value: it has a shape, but no place in memory.
+  A device works with memory, so the stream dialect uses resources: a number of bytes with a purpose.
+  From here the compiler can plan memory and the order of work.
+BEFORE:
+  %in  = hal.tensor.import %arg0        -> tensor<1x4xf32>     // a value with a shape
+  %out = flow.dispatch @kernel(%in)     -> tensor<1x2xf32>
+AFTER:
+  %size = stream.tensor.sizeof tensor<1x4xf32>                 // how many bytes?
+  %in   = stream.tensor.import %arg0    -> resource<external>{%size}   // memory of that size
+  %a    = stream.async.cast %in         -> resource<*>{%size}  // * = use not decided yet
+  %out  = stream.tensor.dispatch @kernel(%a) -> resource<*>
+WHAT CHANGED:
+  1. Each tensor became a resource, which is memory with a size.
+  2. sizeof was added to ask for the size. The number comes in a later pass.
+  3. flow.dispatch became stream.tensor.dispatch. The kernel does the same work.
+WHY IT CHANGED:
+  - The device does not know tensors. It only reads and writes memory.
+  - To plan memory, the compiler must first show it in the IR.
+@@ EncodeHostTensors | small
+IN SHORT: shapes become byte sizes.
+CONCEPT:
+  Encoding means how a tensor is stored as bytes. For example 1x4xf32 needs 4 values x 4 bytes = 16.
+  The host only allocates and passes memory, so bytes are enough. Only the kernel still needs the shape.
+BEFORE:
+  %size = stream.tensor.sizeof tensor<1x4xf32>                 // how many bytes?
+  %out  = stream.tensor.dispatch @kernel(%in) : tensor<1x4xf32> -> tensor<1x2xf32>
+AFTER:
+  %out  = stream.async.dispatch @kernel(%in[0 to 16 for 16]) : 16 bytes -> 8 bytes
+WHAT CHANGED:
+  1. The size is now a number: 1 x 4 x 4 bytes = 16 for the input, 1 x 2 x 4 bytes = 8 for the output.
+  2. The shapes are gone from the dispatch. Only bytes are left.
+  3. [0 to 16 for 16] means: start at byte 0, end at byte 16, length 16.
+WHY IT CHANGED:
+  - Memory is allocated in bytes, and 1x4xf32 does not say directly how many bytes that is.
+  - The next passes can now work with sizes and positions.
+@@ RefineUsage | small
+IN SHORT: decide what each memory is used for.
+CONCEPT:
+  Every resource has a lifetime: who creates it, who uses it, and how long it must live.
+  Weights live as long as the program, a temporary result only for one call.
+  The pass follows each resource through the whole program and writes its lifetime in the type.
+BEFORE:
+  %a      = stream.async.cast %input : external -> *           // label only: external to "unknown"
+  %b      = stream.async.dispatch @kernel(%a) : * -> *         // run the kernel, use of memory unknown
+  %output = stream.async.cast %b : * -> external               // label only: "unknown" to external
+AFTER:
+  %output = stream.async.dispatch @kernel(%input) : external -> external
+WHAT CHANGED:
+  1. Every * became external, because this memory is the model's input and output.
+  2. Both casts were deleted. They only changed the label, and now the labels already match.
+  3. The kernel now uses %input directly. It still does the same work.
+WHY IT CHANGED:
+  - The compiler must know the use before it can allocate the memory.
+  - external: the caller still uses it, so it cannot be freed or shared after the kernel.
+  - transient: temporary, so it can share a buffer and be freed after the call.
+@@ ElideAsyncCopies | mnist
+IN SHORT: remove a copy that is not needed.
+CONCEPT:
+  In stream, each operation gets its own copy of the data at first, because that is always safe.
+  A copy is needed only if someone changes the data while another still needs the old version.
+  If nobody does, the copy can be elided, which means left out.
+BEFORE:
+  %w = util.global.load @weights
+  %copy = stream.async.clone %w                   // copy of the weights
+  %r = stream.async.dispatch @kernel(%in, %copy)
+AFTER:
+  %w = util.global.load @weights
+  %r = stream.async.dispatch @kernel(%in, %w)     // only read, so no copy needed
+WHAT CHANGED:
+  1. The clone (copy) of the weights was removed.
+  2. The kernel now reads the original. This is safe because nobody writes to it.
+WHY IT CHANGED:
+  - Copying the weights on every call would cost time and memory, and change nothing.
+@@ ScheduleExecution | small
+IN SHORT: put the kernels into one batch.
+CONCEPT:
+  Host and device work at the same time (asynchronously). The host submits work and can continue.
+  Submitting has a cost, so work is collected in a batch: an execute region.
+  A timepoint is a marker for "this batch is finished". Others can wait for it.
+BEFORE:
+  %out = stream.async.dispatch @kernel(%in)
+AFTER:
+  %res, %done = stream.async.execute with(%in) {               // start of the batch
+    %x = stream.async.dispatch @kernel(%in)                    // same kernel as before
+    stream.yield %x                                            // the result leaves the batch
+  }                                                            // %done = "batch is finished"
+  %out = stream.timepoint.await %done => %res                  // wait, then use the result
+WHAT CHANGED:
+  1. The kernel was put inside a batch, which is sent to the device in one go.
+  2. The batch also returns %done, a timepoint that says when it is finished.
+  3. await was added, so nobody uses the result too early.
+WHY IT CHANGED:
+  - Without a batch, the host would submit one kernel, wait, then submit the next.
+  - With a batch, it submits everything once and waits once.
+  - small has only one kernel, so the gain shows in bigger models such as mnist.
+@@ ScheduleConcurrency | branch
+IN SHORT: group the kernels that can run at the same time.
+CONCEPT:
+  If operation B uses the result of A, there is a dependency, and B must run after A.
+  Without a dependency, the order does not matter and both may run at the same time.
+  The pass finds groups with no dependencies inside a batch.
+BEFORE:
+  stream.async.execute {
+    %l = stream.async.dispatch @kernel(%a, %b)
+    %r = stream.async.dispatch @kernel(%b, %a)       // does not need %l
+    %j = stream.async.dispatch @kernel(%l, %r)       // needs both
+  }
+AFTER:
+  stream.async.execute {
+    %l, %r = stream.async.concurrent {               // these two may run together
+      stream.async.dispatch @kernel(%a, %b)
+      stream.async.dispatch @kernel(%b, %a)
+    }
+    %j = stream.async.dispatch @kernel(%l, %r)       // runs after them
+  }
+WHAT CHANGED:
+  1. %l and %r do not need each other, so they went into one concurrent group.
+  2. %j needs both results, so it stays after the group.
+WHY IT CHANGED:
+  - Without groups, %r would wait for %l, even though it does not need it.
+  - Now the device may run both at the same time, which can be faster.
+@@ SyncInitializers | mnist
+IN SHORT: startup waits until the weights are loaded.
+CONCEPT:
+  An initializer is code that runs once at startup, for example to load the weights.
+  Loading can be asynchronous: it starts, and the program continues.
+  "sync" means that startup ends only when the loading has really finished.
+BEFORE:
+  %w = stream.timepoint.await %done => %weights
+AFTER:
+  %w = stream.timepoint.await sync %done => %weights      // startup code waits here
+WHAT CHANGED:
+  1. The word "sync" was added to the await in the startup code.
+  2. Startup now really waits until the weights are loaded.
+WHY IT CHANGED:
+  - The model must not be called before its weights are loaded.
+@@ PropagateTimepoints | small
+IN SHORT: tell each batch what it must wait for.
+CONCEPT:
+  A timepoint says when some work is finished. The next batch can wait for it by itself.
+  So the host does not have to stop in between: it submits everything, and the device keeps the order.
+BEFORE:
+  %res, %done = stream.async.execute with(%in) { ... }
+AFTER:
+  %t = stream.timepoint.immediate                              // means "already finished"
+  %res, %done = stream.async.execute await(%t) => with(%in) { ... }    // start after %t
+WHAT CHANGED:
+  1. The batch now has await(%t): what must be finished before it starts.
+  2. In small, nothing runs before it, so %t is "already finished".
+  3. If an earlier batch made %in, %t would be the timepoint of that batch.
+WHY IT CHANGED:
+  - Without it, the host must wait for one batch before it submits the next.
+  - With await(...), the device waits by itself and the host can continue.
+@@ ScheduleAllocation | small
+IN SHORT: give every result real memory.
+CONCEPT:
+  Before this pass, a result is only "8 bytes", with no place. (stream.async)
+  After it, each result has real memory, and kernels read and write ranges of it. (stream.cmd)
+  Results that do not live at the same time can use the same memory.
+BEFORE:
+  %res, %done = stream.async.execute with(%in) {
+    %x = stream.async.dispatch @kernel(%in) -> 8 bytes         // where is it stored? not decided
+    stream.yield %x
+  }
+AFTER:
+  %out, %ready = stream.resource.alloca -> 8 bytes             // allocate memory for the result
+  %done = stream.cmd.execute await(%ready) => with(%in, %out) {    // start when memory is ready
+    stream.cmd.dispatch @kernel {
+      ro %in[0 for 16]                                         // read only:  16 bytes from byte 0
+      wo %out[0 for 8]                                         // write only: 8 bytes from byte 0
+    }
+  }
+WHAT CHANGED:
+  1. alloca was added: it allocates 8 bytes for the result.
+  2. The kernel no longer returns a new value. It writes into %out.
+  3. async became cmd. This means the memory is now decided.
+WHY IT CHANGED:
+  - A kernel can only write to memory that exists.
+  - Before this pass, the IR said "8 bytes" but not where. Now every kernel has a real place.
+@@ PackConstants | mnist
+IN SHORT: put all weights into one buffer.
+CONCEPT:
+  Packing means putting many small pieces into one big buffer, each at its own offset.
+  The device then allocates and loads one block instead of many.
+BEFORE:
+  %w0, %w1, %w2 = stream.resource.constants : {5120 bytes}, {512 bytes}, {401408 bytes}
+AFTER:
+  %all = util.buffer.constant : 407040 bytes              // one buffer for all weights
+  %w0 = stream.resource.subview %all[0]      -> {5120}
+  %w1 = stream.resource.subview %all[5120]   -> {512}
+  %w2 = stream.resource.subview %all[5632]   -> {401408}
+WHAT CHANGED:
+  1. Three separate weight buffers became one buffer of 407040 bytes.
+  2. Each weight is now a subview: a piece of that buffer, starting at its own offset.
+WHY IT CHANGED:
+  - One big buffer needs one allocation and one load. Three buffers need three of each.
+@@ LayoutSlices | mnist
+IN SHORT: give each temporary result its position in the buffer.
+CONCEPT:
+  A slice is one temporary result inside a shared buffer. It lives from its first to its last use.
+  Slices that live at the same time must not overlap. Others can use the same bytes.
+  The pass calculates the offset of each slice and the total size.
+BEFORE:
+  %total, %off0, %off1 = stream.resource.pack slices({
+    [0, 1] = 512,                                         // result of layer 1
+    [1, 2] = 40                                           // result of layer 2
+  })
+  %tmp = stream.resource.alloca {%total}
+AFTER:
+  %off0 = 0
+  %off1 = 512
+  %tmp = stream.resource.alloca {576}                     // 512 + 40, rounded up to 576
+WHAT CHANGED:
+  1. pack asked "where does each temporary result go?". Now it has an answer.
+  2. Layer 1 starts at byte 0 and layer 2 at byte 512, so they do not overlap.
+  3. The total is 552 bytes, rounded up to 576 (a multiple of 64).
+WHY IT CHANGED:
+  - Both results share one buffer, so each kernel must know exactly where to read and write.
+  - The size is rounded up because buffers are aligned to 64 bytes.
+@@ PropagateSubranges | mnist
+IN SHORT: pass the whole buffer plus a position, not a piece of it.
+CONCEPT:
+  A subrange is a part of a buffer: the buffer, a start offset and a length.
+  If only the part is passed around, nobody sees which buffer it came from.
+  Passing all three keeps this information for later passes.
+BEFORE:
+  %w     = util.global.load @weights                           // already a piece of the buffer
+AFTER:
+  %all   = util.global.load @weights                           // the whole buffer
+  %start = util.global.load @weights__offset                   // where the piece starts
+  %len   = util.global.load @weights__length                   // how long it is
+  %w     = stream.resource.subview %all[%start] -> %len        // cut out the piece here
+WHAT CHANGED:
+  1. The global now holds the whole buffer, and two new globals hold the start and the length.
+  2. The function cuts out the piece itself. %w is the same data as before.
+  3. The compiler can now see that all weights are in one buffer.
+WHY IT CHANGED:
+  - If a function sees only a piece, it cannot know that other weights are in the same buffer.
+  - Once it knows, FuseDispatchBindings can join them into one binding.
+@@ ElideTimepoints | mnist
+IN SHORT: stop waiting for work that is already finished.
+CONCEPT:
+  Waiting for a timepoint that is already reached is not needed.
+  The pass finds timepoints that must be finished at this point, and removes the wait.
+BEFORE:
+  %t = util.global.load @weights__timepoint               // weights loaded long ago
+  %out, %ready = stream.resource.alloca await(%t)
+AFTER:
+  %t = stream.timepoint.immediate                         // "already finished"
+  %out, %ready = stream.resource.alloca await(%t)
+WHAT CHANGED:
+  1. Startup already waited for the weights, so their timepoint is always finished.
+  2. The load was replaced by "immediate", so nothing waits for it any more.
+WHY IT CHANGED:
+  - Waiting for finished work does nothing useful, but it still costs a little on every call.
+@@ FuseDispatchBindings | mnist
+IN SHORT: inputs in the same buffer share one binding.
+CONCEPT:
+  A binding is a slot where a buffer is connected to a kernel.
+  Two inputs from the same buffer do not need two slots: one slot and two offsets are enough.
+BEFORE:
+  stream.cmd.dispatch @kernel_0 {
+    ro %input[0 for 3136]
+    ro %weights[5632 for 401408]                          // two pieces of the same buffer
+    ro %weights[5120 for 512]
+    wo %tmp[0 for 512]
+  }
+AFTER:
+  stream.cmd.dispatch @kernel_0(0, 5632, 5120, 0) {       // offsets are now numbers passed in
+    ro %input[0 for 3136]
+    ro %weights[0 for 407040]                             // one binding: the whole buffer
+    wo %tmp[0 for 576]
+  }
+WHAT CHANGED:
+  1. Both weights are in the same buffer, so two bindings became one.
+  2. The start offsets (5632 and 5120) are now passed to the kernel as numbers.
+  3. The kernel uses these numbers to find each weight in the buffer.
+WHY IT CHANGED:
+  - Each binding must be set up for every launch, so fewer bindings mean less work.
+@@ AnnotateDispatchArguments | small
+IN SHORT: write known facts on the kernel arguments.
+CONCEPT:
+  Host code and kernel code are compiled separately from here on.
+  Facts that only the host knows, such as alignment, are written on the kernel's arguments.
+  Alignment means the address is a multiple of a number, here 64.
+BEFORE:
+  func.func @kernel(%arg0: !stream.binding, %arg1: !stream.binding)
+AFTER:
+  func.func @kernel(%arg0: !stream.binding {stream.alignment = 64},
+                    %arg1: !stream.binding {stream.alignment = 64})
+WHAT CHANGED:
+  1. A note was added to each argument: the buffer address is a multiple of 64.
+  2. Only information was added. The computation is unchanged.
+WHY IT CHANGED:
+  - Codegen looks at the kernel only, and cannot see how the host allocated the memory.
+  - When it knows the alignment, it can use faster memory instructions.
+@@ AnnotateDispatchAssumptions | small
+IN SHORT: tell codegen which values a number can have.
+CONCEPT:
+  The compiler can see every launch of a kernel, so it knows all values a number can have.
+  An assumption tells codegen "this is always true", so it can leave out checks and calculations.
+BEFORE:
+  %0 = stream.binding.subspan %arg0[%offset]
+AFTER:
+  %known = util.assume.int %offset<umin = 0, umax = 0>    // the offset is always 0
+  %0 = stream.binding.subspan %arg0[%known]
+WHAT CHANGED:
+  1. util.assume.int was added. It tells codegen the smallest and largest value of %offset.
+  2. Here both are 0, so the offset is always 0.
+WHY IT CHANGED:
+  - Codegen looks at the kernel only, and cannot see which numbers the host passes.
+  - When it knows the possible values, it can produce simpler code.
+@@ PackDispatchOperands | small
+IN SHORT: one 64-bit number becomes two 32-bit numbers.
+CONCEPT:
+  Besides buffers, a kernel can get a few small numbers, such as offsets.
+  The device interface passes them as 32-bit values. Larger numbers must be split and joined again.
+BEFORE:
+  func.func @kernel(..., %offset: index)
+AFTER:
+  func.func @kernel(..., %low: i32, %high: i32)           // one 64-bit number, two halves
+    %offset = %low | (%high << 32)                        // joined again inside the kernel
+WHAT CHANGED:
+  1. The 64-bit offset was split into two 32-bit numbers, low and high.
+  2. The kernel joins them again, so it gets the same value.
+WHY IT CHANGED:
+  - The device interface accepts only 32-bit numbers for these arguments.
+@@ FoldUniformOperands | small
+IN SHORT: a number that is always the same moves into the kernel.
+CONCEPT:
+  Uniform means: the same value at every launch.
+  Such an argument carries no information, so it can be a constant inside the kernel.
+BEFORE:
+  func.func @kernel(..., %offset: i32)
+  stream.cmd.dispatch @kernel(0)                          // always passes 0
+AFTER:
+  func.func @kernel(...) { %offset = arith.constant 0 }   // written inside
+  stream.cmd.dispatch @kernel                             // nothing to pass
+WHAT CHANGED:
+  1. Every launch passed 0, so the 0 was written inside the kernel as a constant.
+  2. The argument was removed from the kernel and from the launch.
+WHY IT CHANGED:
+  - Passing the same number on every launch is wasted work.
+  - As a constant, codegen can use it. For example, adding an offset of 0 disappears.
+
+# ---- Phase 8: executable sources (the first HAL step) ----
+@@ MaterializeInterfaces | small, CPU
+IN SHORT: prepare the kernel for one real target.
+CONCEPT:
+  Until now the kernel was for no particular device. A variant is the kernel for one target.
+  The interface is the agreement between host and kernel: which slot holds which buffer.
+  Both sides use slot numbers, so they can be compiled separately.
+BEFORE:
+  stream.executable @main_dispatch_0 {                         // no target yet
+    func.func @kernel(%arg0: !stream.binding, %arg1: !stream.binding) {
+      %in  = stream.binding.subspan %arg0[0]                   // input buffer
+      %out = stream.binding.subspan %arg1[0]                   // output buffer
+      matmul, add, relu
+    }
+  }
+  stream.cmd.dispatch @main_dispatch_0::@kernel
+AFTER:
+  hal.executable @main_dispatch_0 {
+    hal.executable.variant @embedded_elf_x86_64 {              // the target (@cuda_nvptx_fb on CUDA)
+      func.func @kernel() {                                    // no arguments any more
+        %in  = hal.interface.binding.subspan binding(0) offset(0)    // slot 0 = input
+        %out = hal.interface.binding.subspan binding(1) offset(0)    // slot 1 = output
+        matmul, add, relu                                      // unchanged
+      }
+    }
+  }
+  stream.cmd.dispatch @main_dispatch_0::@embedded_elf_x86_64::@kernel
+WHAT CHANGED:
+  1. stream.executable became hal.executable, with a variant inside for the target.
+  2. The kernel arguments became numbered slots: binding(0) and binding(1).
+  3. The layout was added. It lists the slots, and says that slot 0 is read only.
+  4. The dispatch in @main now also names the variant. The rest of @main is the same.
+WHY IT CHANGED:
+  - CPU and CUDA need different code, so codegen must know the target.
+  - Host and kernel are compiled separately. The slot numbers are how they agree on the buffers.
+
+# ---- Phase 11: HAL ----
+@@ ConvertToHAL | small
+IN SHORT: the host program is rewritten from "what must happen" (stream) to "which runtime calls do it" (HAL).
+CONCEPT:
+  HAL (Hardware Abstraction Layer) is one set of objects for every device: buffers, command buffers
+  (a list of work), queues (where work is sent) and fences (a signal for "finished").
+  CPU, CUDA and Vulkan each implement them, so the host code looks the same for all.
+BEFORE:
+  %in = stream.tensor.import %arg0
+  %out, %ready = stream.resource.alloca -> {8 bytes}
+  %done = stream.cmd.execute await(%ready) => with(%in, %out) {
+    stream.cmd.dispatch @kernel { ro %in[0 for 16], wo %out[0 for 8] }
+  }
+  stream.timepoint.await %done
+  %result = stream.tensor.export %out
+AFTER:
+  %in  = hal.buffer_view.buffer %arg0
+  %out = hal.device.queue.alloca signal(%fence) {8 bytes}
+  %cmd = hal.device.memoize {                                  // record the work
+    %c = hal.command_buffer.create
+    hal.command_buffer.dispatch %c, @kernel, workgroups(1, 1, 1), slot 0: 16 bytes, slot 1: 8 bytes
+    hal.command_buffer.finalize %c
+  }
+  hal.device.queue.execute.indirect wait(%fence) signal(%fence_5) commands(%cmd) bindings(%in, %out)
+  hal.fence.await %fence_5
+  %result = hal.buffer_view.create %out shape(1, 2) f32
+WHAT CHANGED:
+  1. Each resource became a hal.buffer.
+  2. Each timepoint became a hal.fence: %ready is %fence, and %done is %fence_5.
+  3. The batch became two parts: record a command buffer, then send it to the device queue.
+  4. The memory ranges (ro, wo) became numbered slots. The real buffers are given when it is sent.
+WHY IT CHANGED:
+  - The runtime can only run HAL calls. Each op here is a real function in the runtime.
+  - Recording and sending are separate, so the recorded work can be used again on every call.
+@@ OutlineMemoizeRegions | small
+IN SHORT: the command buffer is recorded once at startup, and executed on every call.
+CONCEPT:
+  Recording writes commands into a list. Executing means the device runs that list.
+  A recording can be used again if nothing in it changes between calls. Here only the buffers change,
+  and the recording has slot numbers instead of buffers. With dynamic shapes, IREE records every time.
+BEFORE:
+  util.func @main {
+    %cmd = hal.device.memoize { create, dispatch, finalize }   // recording is inside @main
+    hal.device.queue.execute.indirect commands(%cmd)
+  }
+AFTER:
+  util.func @__main_memoize_apply { create, dispatch, finalize }    // the recording
+  util.initializer {                                           // runs once at startup
+    %cmd = util.call @__main_memoize_apply()
+    util.global.store %cmd, @__main_memoize_result
+  }
+  util.func @main {
+    %cmd = util.call @__main_memoize_lookup()                  // only gets the stored one
+    hal.device.queue.execute.indirect commands(%cmd)
+  }
+WHAT CHANGED:
+  1. The recording moved out of @main into its own function.
+  2. Startup code calls it once and keeps the result in a global.
+  3. @main now only gets the finished command buffer. A later cleanup makes this one global load.
+WHY IT CHANGED:
+  - The recorded work is the same on every call. Only the buffers differ.
+  - With 100 calls, it is recorded once instead of 100 times.
+@@ MaterializeResourceCaches | small
+IN SHORT: each kernel is loaded once at startup, and all later code uses the loaded one.
+CONCEPT:
+  A kernel in the .vmfb file is only bytes. The device must load it before it can run.
+  This is slow, but the loaded kernel stays valid, so it is cached: load once, use many times.
+  If there are several variants, this is also where the right one is chosen.
+BEFORE:
+  %exe = hal.executable.lookup @main_dispatch_0                // "give me this kernel"
+AFTER:
+  util.initializer {                                           // runs once at startup
+    %e = hal.executable.create @main_dispatch_0                // load the kernel
+    util.global.store %e, @executable_0
+  }
+  %exe = util.global.load @executable_0                        // use the loaded one
+WHAT CHANGED:
+  1. Startup code was added that loads the kernel and stores it in a global.
+  2. The lookup became a simple load of that global.
+WHY IT CHANGED:
+  - Loading a kernel takes time, so it should not happen on every call.
+  - Startup can also stop with a clear error if the device cannot run this kernel.
+@@ ResolveTopologyQueries | small
+IN SHORT: a question about memory is answered by the compiler, so the runtime need not ask it.
+CONCEPT:
+  Devices have different kinds of memory: some only the device can reach, some the host can too.
+  The best kind depends on the devices and how they are connected (the topology).
+  If the target devices are known when compiling, the compiler can decide this itself.
+BEFORE:
+  %type, %usage = hal.allocator.resolve_memory_properties lifetime(external)    // which memory?
+AFTER:
+  %type  = hal.memory_type<"DeviceVisible|DeviceLocal">        // memory on the device
+  %usage = hal.buffer_usage<"Transfer|DispatchStorage">        // for copies and kernels
+WHAT CHANGED:
+  1. The question was replaced by its answer, which is now a constant.
+WHY IT CHANGED:
+  - The compiler already knows the target device, so the runtime does not need to ask.
+@@ MemoizeDeviceQueries | small
+IN SHORT: device properties are read once at startup, and the program uses the stored answers.
+CONCEPT:
+  The compiler does not know the exact machine, so the program asks the device some questions itself,
+  such as "can you run embedded-elf-x86_64 kernels?". This is a device query.
+  The answer never changes, but every kernel would ask again. So it is asked once and stored.
+  Storing an answer to use it again is called memoization.
+BEFORE:
+  %ok = hal.device.query %device "can you run embedded-elf-x86_64?"
+AFTER:
+  util.initializer {
+    %a = hal.device.query %device "can you run embedded-elf-x86_64?"
+    util.global.store %a, @query_0
+  }
+  %ok = util.global.load @query_0
+WHAT CHANGED:
+  1. The question moved to startup, and its answer is kept in a global.
+  2. The place that asked now loads the answer.
+WHY IT CHANGED:
+  - The answer never changes while the program runs, so asking again is wasted work.
+@@ InitializeDevices | small, CPU
+IN SHORT: the program searches for a matching device at startup.
+CONCEPT:
+  When compiling, a device is only a description: "a local CPU that can run embedded-elf-x86_64".
+  When running, the user gives real devices, for example with --device=local-task.
+  This code compares them with the description and keeps the first match.
+BEFORE:
+  util.global @__device_0 = #device_target_local               // only a description
+AFTER:
+  util.global @__device_0 : !hal.device                        // will hold a real device
+  util.initializer {
+    for each device from hal.devices.get:
+      hal.device.query "is it local?" and "can it run embedded-elf-x86_64?"
+    if none was found: stop with an error
+    util.global.store %found, @__device_0
+  }
+WHAT CHANGED:
+  1. The description of the device was replaced by code that searches for it.
+  2. The first device that matches is stored in @__device_0.
+WHY IT CHANGED:
+  - The compiler does not know which devices exist on the machine that runs the model.
+  - So the search must happen at startup. On CUDA it looks for a "cuda" device.
+@@ LinkTargetExecutables | mnist, CPU
+IN SHORT: run the linking of one target.
+CONCEPT:
+  Linking joins several kernels into one library. Each target has its own way to do it,
+  so this step only starts the right linking pass for one target.
+BEFORE:
+  3 executables, one for each kernel
+AFTER:
+  1 executable with 3 kernels
+WHAT CHANGED:
+  1. Nothing by itself. The work was done by LLVMCPULinkExecutables, the file before.
+WHY IT CHANGED:
+  - It is an outer step that starts the linking pass of the target.
+@@ LinkAllExecutables | mnist, CPU
+IN SHORT: run the linking of all targets.
+CONCEPT:
+  A model can be compiled for several targets. This step starts the linking for each of them.
+BEFORE:
+  3 executables, one for each kernel
+AFTER:
+  1 executable with 3 kernels
+WHAT CHANGED:
+  1. Nothing by itself. The work was done by LLVMCPULinkExecutables, two files before.
+WHY IT CHANGED:
+  - It is an outer step that starts the linking for each target.
+@@ LLVMCPULinkExecutables | mnist, CPU
+IN SHORT: all kernels are put into one library.
+CONCEPT:
+  Each kernel was compiled separately, and would also be loaded separately.
+  Linking joins them into one library with several functions, like a normal .so file.
+  A function number then says which kernel to run.
+BEFORE:
+  hal.executable @predict_dispatch_0 { kernel 0 }
+  hal.executable @predict_dispatch_1 { kernel 1 }
+  hal.executable @predict_dispatch_2 { kernel 2 }
+AFTER:
+  hal.executable @mnist_linked { kernel 0, kernel 1, kernel 2 }
+WHAT CHANGED:
+  1. Three executables became one, with three kernels inside.
+  2. Every use of a kernel now points to the new executable.
+WHY IT CHANGED:
+  - One library is loaded at startup instead of three.
+@@ LLVMGPULinkExecutables | mnist, CUDA
+IN SHORT: all kernels are put into one library.
+CONCEPT:
+  Each kernel was compiled separately, and would also be loaded separately.
+  Linking joins them into one library with several kernels, so the GPU driver loads only one.
+  A kernel number then says which kernel to run.
+BEFORE:
+  hal.executable @predict_dispatch_0 { kernel 0 }
+  hal.executable @predict_dispatch_1 { kernel 1 }
+  hal.executable @predict_dispatch_2 { kernel 2 }
+AFTER:
+  hal.executable @mnist_linked { kernel 0, kernel 1, kernel 2 }
+WHAT CHANGED:
+  1. Three executables became one, with three kernels inside.
+  2. Every use of a kernel now points to the new executable.
+WHY IT CHANGED:
+  - One library is loaded at startup instead of three.
+@@ SerializeTargetExecutables | small, CPU
+IN SHORT: the kernel changes from readable IR to a binary the device can load.
+CONCEPT:
+  IR is a form for the compiler. A device can only load its own binary format.
+  CPU: LLVM makes machine code in an ELF library, which can run directly.
+  CUDA: LLVM makes PTX, a GPU assembly text. The NVIDIA driver turns it into machine code at startup.
+BEFORE:
+  hal.executable @main_dispatch_0 {
+    hal.executable.variant @embedded_elf_x86_64 {
+      llvm.func @kernel { llvm.load, llvm.fmul, ... }          // still readable IR
+    }
+  }
+AFTER:
+  hal.executable @main_dispatch_0 {
+    hal.executable.binary @embedded_elf_x86_64 <data = 3728 bytes>    // machine code
+  }
+WHAT CHANGED:
+  1. LLVM compiled the kernel, and the result replaced the IR.
+  2. After this pass you cannot read the kernel in the IR any more.
+WHY IT CHANGED:
+  - The device cannot run IR. CPU needs machine code (ELF), and CUDA needs PTX.
+@@ SerializeAllExecutables | small
+IN SHORT: run the previous step for all targets.
+CONCEPT:
+  A model can be compiled for several targets. This step starts the serialization for each of them.
+BEFORE:
+  hal.executable.binary @embedded_elf_x86_64 <data = 3728 bytes>
+AFTER:
+  the same
+WHAT CHANGED:
+  1. Nothing by itself. The work was done by SerializeTargetExecutables, the file before.
+WHY IT CHANGED:
+  - It is an outer step that starts the serialization for each target.
+
+# ---- Phase 12: VM ----
+@@ Conversion | small
+IN SHORT: the host program becomes VM instructions, and every HAL op becomes a function call.
+CONCEPT:
+  A VM (virtual machine) is a program that reads simple instructions one by one and runs them.
+  Its instructions are basic: constants, jumps, globals and calls. It does not know HAL ops.
+  So each HAL op becomes a call to a function in the runtime (a vm.import).
+  Objects such as buffers are passed as references (!vm.ref). The VM never looks inside them.
+BEFORE:
+  util.global @__device_0 : !hal.device
+  util.func public @main(%arg0: !hal.buffer_view) {
+    %c8     = arith.constant 8 : index
+    %device = util.global.load @__device_0
+    %fence  = hal.fence.create device(%device) flags("None")
+    %out    = hal.device.queue.alloca<%device> signal(%fence) {%c8}
+    util.return %view
+  }
+AFTER:
+  vm.module @module {
+    vm.global.ref @__device_0 : !vm.ref<!hal.device>
+    vm.import @hal.fence.create(...)                           // function from the runtime
+    vm.import @hal.device.queue.alloca(...)
+    vm.func @main(%arg0: !vm.ref<!hal.buffer_view>) {
+      %c8     = vm.const.i64 8
+      %device = vm.global.load.ref @__device_0
+      %fence  = vm.call @hal.fence.create(%device, %zero)      // HAL op is now a call
+      %out    = vm.call @hal.device.queue.alloca(%device, ..., %fence, ..., %c8)
+      vm.return %view
+    }
+    vm.export @main                                            // can be called from outside
+  }
+WHAT CHANGED:
+  1. Everything is now inside one vm.module.
+  2. Functions, globals, constants and jumps became the matching VM ops.
+  3. Each HAL op became vm.call, and each function it calls is listed as vm.import.
+  4. Types became simple: index is i64, objects are !vm.ref, and flags are plain numbers.
+WHY IT CHANGED:
+  - The host code must run on any machine without a compiler. The VM needs only simple instructions.
+  - The hard work is in the runtime functions and in the kernel, so a simple VM is fast enough.
+@@ GlobalInitialization | small
+IN SHORT: all startup code becomes one function, @__init.
+CONCEPT:
+  An initializer is code that runs once, before the model is called.
+  A module can have several, and their order matters: device, then kernel, then command buffer.
+  One function keeps this order, and the runtime needs to call only this function.
+BEFORE:
+  vm.initializer { find the device, load the kernel, record the command buffer }
+AFTER:
+  vm.export @__init
+  vm.func @__init() { find the device, load the kernel, record the command buffer }
+WHAT CHANGED:
+  1. The code of the startup blocks moved into @__init, in the same order.
+  2. The globals became "mutable", because @__init writes to them.
+WHY IT CHANGED:
+  - The runtime calls @__init once when it loads the module. After that, all globals are filled.
+@@ HoistInlinedRodata | small
+IN SHORT: constant data moves out of the functions.
+CONCEPT:
+  rodata means read-only data: bytes that are stored in the file and never change.
+  The biggest one is the kernel binary. Others are short texts, such as names for error messages.
+BEFORE:
+  vm.func @main {
+    %text = vm.rodata.inline = "input0"                        // data inside the function
+  }
+AFTER:
+  vm.rodata @_utf8_input0 "input0"                             // data in the module
+  vm.func @main {
+    %text = vm.const.ref.rodata @_utf8_input0                  // only points to it
+  }
+WHAT CHANGED:
+  1. Each piece of data got its own name in the module.
+  2. The functions now point to the data by name.
+WHY IT CHANGED:
+  - Data and instructions are stored separately in the .vmfb file.
+  - Data can now be shared by several functions.
+@@ DeduplicateRodata | small
+IN SHORT: equal data is stored once.
+CONCEPT:
+  Texts such as "embedded-elf-x86_64" are used in several places, and each place made its own copy.
+  The data never changes, so all of them can use the same copy.
+BEFORE:
+  vm.rodata @format   "embedded-elf-x86_64"
+  vm.rodata @format_1 "embedded-elf-x86_64"
+  vm.rodata @format_2 "embedded-elf-x86_64"
+AFTER:
+  vm.rodata @format   "embedded-elf-x86_64"
+WHAT CHANGED:
+  1. The copies were removed, and their users now point to the first one.
+WHY IT CHANGED:
+  - The file is smaller.
+@@ ConvertToYieldableCalls | small
+IN SHORT: the VM can pause while it waits for the device.
+CONCEPT:
+  Waiting for a fence can take long. A normal call would keep the host thread busy waiting.
+  Yield means: stop here, give the thread back, and continue later at the same place.
+BEFORE:
+  %status = vm.call.variadic @hal.fence.await(..., %fence)
+  vm.cond_br %status, ...
+AFTER:
+  vm.call.variadic.yieldable @hal.fence.await(..., %fence)     // may pause here
+^bb1(%status):                                                 // continues here
+  vm.cond_br %status, ...
+WHAT CHANGED:
+  1. The call became "yieldable".
+  2. The code after it moved to a new block, because that is where the VM continues.
+WHY IT CHANGED:
+  - The host thread can do other work while the device is running.
+@@ MaterializeRefDiscards | small
+IN SHORT: objects are released as soon as they are not needed.
+CONCEPT:
+  A reference (!vm.ref) keeps an object alive, for example a buffer. This is reference counting.
+  The object is freed when the last reference is gone.
+BEFORE:
+  ^bb3:                                                        // error path: %output is not used
+    vm.fail %status, "failed to wait on timepoint"
+AFTER:
+  ^bb3:
+    vm.discard.refs %output                                    // release it
+    vm.fail %status, "failed to wait on timepoint"
+WHAT CHANGED:
+  1. vm.discard.refs was added on the paths where an object is not needed any more.
+WHY IT CHANGED:
+  - Without it, the object would live until the function ends, and keep its memory.
+@@ AnnotateFunctions | small
+IN SHORT: write on each function whether it can pause, and whether it needs cleanup.
+CONCEPT:
+  An attribute is a note on a function. It does not change what the function does.
+  vm.yield means the function may pause. vm.unwind means it must release its objects if it stops early.
+BEFORE:
+  vm.func @__init()
+AFTER:
+  vm.func @__init() attributes {vm.unwind}
+WHAT CHANGED:
+  1. Notes were added to the functions. The code is the same.
+WHY IT CHANGED:
+  - The next pass, ConvertToYieldableCalls, needs to know which functions may pause.
+@@ DropUnusedCalls | general example
+IN SHORT: cleanup: remove calls that do nothing useful.
+CONCEPT:
+  Some runtime functions only return a value and change nothing (nosideeffects).
+  If nobody uses that value, the call can be removed safely.
+BEFORE:
+  %x = vm.call @hal.device.allocator(%device) {nosideeffects}  // nobody uses %x
+AFTER:
+  (removed)
+WHAT CHANGED:
+  1. The unused call was deleted.
+WHY IT CHANGED:
+  - Every call costs time at runtime.
+@@ SymbolDCE | small
+IN SHORT: cleanup: remove functions and imports that nobody uses.
+CONCEPT:
+  A symbol is something with a name, such as @hal.fence.create.
+  Dead code is code that nobody uses. DCE means Dead Code Elimination.
+BEFORE:
+  vm.import @hal.fence.create                                  // used
+  vm.import @hal.channel.create                                // not used
+AFTER:
+  vm.import @hal.fence.create
+WHAT CHANGED:
+  1. All imports without a user were removed.
+WHY IT CHANGED:
+  - Conversion adds the full list of HAL functions. The model needs only a few.
+@@ DropEmptyModuleInitializers | small
+IN SHORT: cleanup: remove an empty startup or shutdown function.
+CONCEPT:
+  @__init runs when the module is loaded, and @__deinit when it is unloaded.
+  Most models have nothing to do at the end.
+BEFORE:
+  vm.func @__deinit() { vm.return }                            // empty
+AFTER:
+  (removed)
+WHAT CHANGED:
+  1. The empty @__deinit and its export were deleted.
+WHY IT CHANGED:
+  - Calling an empty function is useless.
+@@ SCFForLoopCanonicalization | small
+IN SHORT: cleanup: simplify loops.
+CONCEPT:
+  Sometimes the limits of a loop show that a calculation inside is always the same.
+  Then the calculation can be replaced with its result.
+BEFORE:
+  constants spread over the function
+AFTER:
+  the same constants at the start
+WHAT CHANGED:
+  1. In our models only constants moved. There was no loop to simplify.
+WHY IT CHANGED:
+  - This pass is useful for programs with real loops.
+
+# ---- Cleanup passes ----
+@@ Canonicalizer | small
+IN SHORT: cleanup: delete or simplify what is not needed.
+CONCEPT:
+  The same program can be written in many ways. This pass brings it to one simple, standard form,
+  so other passes need to recognize only that form. It runs again and again between other passes.
+BEFORE:
+  %c0_i32 = arith.constant 0 : i32                        // nobody uses this
+AFTER:
+  (removed)
+WHAT CHANGED:
+  1. The constant had no users, so it was deleted.
+WHY IT CHANGED:
+  - Unused operations make the IR longer, and harder for the next passes to work with.
+@@ CSE | mnist
+IN SHORT: cleanup: do not compute the same thing twice.
+CONCEPT:
+  CSE means Common Subexpression Elimination.
+  If two operations have the same inputs and do the same thing, their results are equal, so one is enough.
+BEFORE:
+  %11 = stream.tensor.sizeof tensor<1x10xf32>
+  %12 = stream.tensor.sizeof tensor<1x10xf32>             // same thing again
+AFTER:
+  %11 = stream.tensor.sizeof tensor<1x10xf32>             // both users now use %11
+WHAT CHANGED:
+  1. %12 was the same as %11, so it was deleted.
+  2. Everything that used %12 now uses %11.
+WHY IT CHANGED:
+  - Computing the same value twice is wasted work.
+  - With one value, later passes also see that both sizes are the same.
+@@ Inliner | general example, our models do not trigger it
+IN SHORT: cleanup: replace a function call with the function's body.
+CONCEPT:
+  A call hides what happens inside the function.
+  For small functions, copying the body to the call lets the compiler optimize both together.
+BEFORE:
+  %r = util.call @helper(%x)                              // @helper only adds 1
+AFTER:
+  %r = arith.addi %x, %c1                                 // body copied here
+WHAT CHANGED:
+  1. The call was replaced by the body of @helper.
+WHY IT CHANGED:
+  - The compiler can optimize code better when it sees it directly, not behind a call.
+@@ SimplifyGlobalAccesses | general example, in our models it mostly just moves loads
+IN SHORT: cleanup: do not load the same global twice.
+CONCEPT:
+  Each load of a global gives the same value until someone stores a new one.
+  So one load is enough, and it can be done early, away from the real work.
+BEFORE:
+  %a = util.global.load @g
+  ...
+  %b = util.global.load @g                                // same load again
+AFTER:
+  %a = util.global.load @g                                // one load at the start
+  ...
+WHAT CHANGED:
+  1. The second load reads the same value, so it was removed.
+  2. The first load is kept at the start of the function.
+WHY IT CHANGED:
+  - Loading the same value twice is wasted work.
+  - With loads at the start, they do not split the work that will go into one batch.
+@@ ApplyPatterns | mnist
+IN SHORT: cleanup: small simplifications.
+CONCEPT:
+  A pattern is a small rule: "if the IR looks like this, write it like that".
+  This pass applies IREE's own rules, in addition to those of the Canonicalizer.
+BEFORE:
+  %c28 = arith.constant 28
+  %c1 = arith.constant 1
+AFTER:
+  %c1 = arith.constant 1                                  // here only the order changed
+  %c28 = arith.constant 28
+WHAT CHANGED:
+  1. Only the order of two constants changed. The meaning is the same.
+WHY IT CHANGED:
+  - This pass applies many small rules. In this example there was nothing real to simplify.
+@@ FoldGlobals | general example
+IN SHORT: cleanup: a global with a known value becomes a constant.
+CONCEPT:
+  Folding means calculating something during compilation instead of at runtime.
+  If a global is never changed, its value is known, and every load can become that value.
+BEFORE:
+  util.global @size = 5120
+  %s = util.global.load @size
+AFTER:
+  %s = arith.constant 5120                                // global is gone
+WHAT CHANGED:
+  1. The global always holds 5120, so each load became the constant 5120.
+  2. Nobody uses the global any more, so it was deleted.
+WHY IT CHANGED:
+  - A constant needs no load, and other passes can calculate with it directly.
+@@ FuseGlobals | mnist
+IN SHORT: cleanup: equal globals become one.
+CONCEPT:
+  If several globals are always written together with the same value, they are really one global.
+BEFORE:
+  util.global @w0__timepoint                              // always the same value
+  util.global @w1__timepoint
+  util.global @w2__timepoint
+AFTER:
+  util.global @w0__timepoint                              // one global, used three times
+WHAT CHANGED:
+  1. The three globals always hold the same value, so only one was kept.
+  2. All loads now read that one.
+WHY IT CHANGED:
+  - Three globals with the same value need three loads. One is enough.
+@@ CombineInitializers | mnist
+IN SHORT: cleanup: several startup blocks become one.
+CONCEPT:
+  An initializer is code that runs once at startup. A module can have many of them.
+  Together in one block, the compiler can schedule their work as one batch.
+BEFORE:
+  util.initializer { load weights 0 }
+  util.initializer { load weights 1 }
+  util.initializer { load weights 2 }
+AFTER:
+  util.initializer { load weights 0, 1 and 2 }
+WHAT CHANGED:
+  1. Three startup blocks were joined into one, in the same order.
+WHY IT CHANGED:
+  - When all weights are loaded in one place, they can go into one batch and one buffer.
+@@ FixedPointIterator | branch
+IN SHORT: cleanup: the repeated cleanup is finished.
+CONCEPT:
+  A fixed point is reached when running the passes again changes nothing any more.
+  IREE repeats a group of cleanup passes until then. Attributes on the module count the rounds.
+BEFORE:
+  module attributes {iree.fixedpoint.iteration = 1}
+AFTER:
+  module attributes {}                                    // only the marker is removed
+WHAT CHANGED:
+  1. The cleanup loop is finished, so its counter was removed from the module.
+WHY IT CHANGED:
+  - One cleanup can make another one possible, so they are repeated until nothing changes.
+  - The counter only served that loop.
+@@ SCFToControlFlow | mnist
+IN SHORT: an if/else becomes jumps between blocks.
+CONCEPT:
+  SCF ops (scf.if, scf.while) describe structure, as in a normal programming language.
+  Machines and the VM know only blocks and jumps between them. This pass translates one to the other.
+BEFORE:
+  %r = scf.if %did_map { A } else { B }
+AFTER:
+  cf.cond_br %did_map, ^bb1, ^bb2
+  ^bb1: A, then cf.br ^bb3
+  ^bb2: B, then cf.br ^bb3
+  ^bb3: continue with the result
+WHAT CHANGED:
+  1. scf.if became a branch: if %did_map is true go to ^bb1, otherwise to ^bb2.
+  2. Both paths meet again in ^bb3.
+WHY IT CHANGED:
+  - Later phases, down to the VM that runs the host code, understand jumps but not scf.if.
+@@ IPO | small
+IN SHORT: cleanup: remove arguments that are always the same.
+CONCEPT:
+  IPO means Inter-Procedural Optimization: looking at several functions together, not one by one.
+  Then the compiler can see that all callers pass the same value.
+BEFORE:
+  util.func @record(%device) { ... %device ... }
+  util.call @record(%__device_0)                               // always the same device
+AFTER:
+  util.func @record() { %device = util.global.load @__device_0 ... }
+  util.call @record()
+WHAT CHANGED:
+  1. The argument was removed. The function now loads the value itself.
+WHY IT CHANGED:
+  - Passing the same value every time is not needed.
+@@ IREEAffineExpandIndexOps | general example
+IN SHORT: cleanup: index formulas become simple arithmetic.
+CONCEPT:
+  Affine formulas describe positions, such as "row x 4 + column". They are easy to analyze.
+  When the analysis is finished, they are written as simple arithmetic.
+BEFORE:
+  %i = affine.apply (d0) -> (d0 * 4 + 8) (%x)
+AFTER:
+  %m = arith.muli %x, %c4
+  %i = arith.addi %m, %c8
+WHAT CHANGED:
+  1. One formula became a multiply and an add.
+WHY IT CHANGED:
+  - Later phases know only simple arithmetic.

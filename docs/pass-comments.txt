@@ -1,0 +1,90 @@
+# One line per pass:  PassName | what it does | why we need it
+# run.sh copies these to the top of every file in out/<model>/<target>/passes/
+# KEY at the start of "what" marks the passes to learn first.
+
+# ---- Phase 5: dispatch creation ----
+ElementwiseOpFusion | KEY. Merges loops that work element by element (such as add and relu) into one linalg.generic. | One loop needs no temporary tensor between the two operations.
+BubbleUpExpandShapes | Moves expand_shape up and collapse_shape down, past the compute operations. | A reshape between two operations blocks fusion. After this they are directly connected.
+SinkReshapes | Moves a reshape from between two compute operations to below the second one. | Same goal: the two operations become directly connected and can be fused.
+FormDispatchRegions | KEY. Picks a main operation (such as matmul) and groups it with operations that can run in the same kernel. Creates flow.dispatch.region. | This is the main decision in flow: it decides what each kernel contains.
+CloneProducersIntoDispatchRegions | KEY. Copies cheap values (small constants, tensor.empty, linalg.fill) into the region. | The kernel can then create them itself, so they need not be passed in as inputs.
+CollapseDimensions | Merges loops that always move together into one loop, where possible. | Fewer loops are easier to tile and vectorize later.
+RemoveTensorBarriers | Deletes the compute_barrier.start and compute_barrier.end markers. | They only controlled how reshapes moved. That work is finished.
+ConvertDispatchRegionsToWorkgroups | KEY. Turns flow.dispatch.region into flow.dispatch.workgroups, with explicit readonly inputs and writeonly outputs. Adds load and store. | A kernel is compiled separately, so it cannot use outside values directly.
+ConvertTensorToFlow | Turns tensor operations left outside the kernels (reshape, slice, insert) into flow.tensor ops. Also tidies the kernel body. | Everything the host does with tensors must be a flow op before the stream phase.
+MaterializeDefaultWorkgroupCountRegion | KEY. Adds the count() region with a placeholder. | The host must know how many workgroups to launch. Codegen fills in the real number after it chooses the tile size.
+
+# ---- Phase 6: flow ----
+OutlineDispatchRegions | KEY. Moves each kernel out of the main function into its own flow.executable, and leaves a flow.dispatch in its place. | Separates device code (the kernel) from host code (the launch), so each kernel can be compiled on its own.
+AnnotateDispatches | Gives each kernel a readable name, such as main_dispatch_0_matmul_1x2x4_f32. | Makes logs and profiles easy to read. The computation is unchanged.
+DeduplicateExecutables | KEY. Finds kernels with identical code and keeps only one copy. | Repeated layers share one kernel, so there is less to compile and store.
+OutlineConstants | Moves large constants (the weights) out of the function into util.global. | The weights are then loaded once and reused on every call.
+
+# ---- Phase 7: stream ----
+ConvertToStream | KEY. Turns tensors into !stream.resource (memory with a size) and flow.dispatch into stream.tensor.dispatch. The * in resource<*> means "use not known yet". | The device works on memory, not on tensors. This is the step from flow to stream.
+EncodeHostTensors | KEY. Replaces shapes with byte sizes, and stream.tensor ops with stream.async ops. For example tensor<784xf32> becomes 3136 bytes. | Memory planning needs sizes in bytes, not shapes.
+RefineUsage | KEY. Replaces resource<*> with the real use: external (input and output), constant (weights), transient (temporary), variable (kept between calls). | Each kind of memory is allocated and freed differently.
+ElideAsyncCopies | Removes copies that are not needed. | Copying costs time and memory. Data that is only read can be used directly.
+ScheduleExecution | KEY. Groups work into stream.async.execute, a batch that is sent to the device together. Each batch gives a timepoint, which means "this work is finished". | The host submits once and does not wait between kernels.
+ScheduleConcurrency | KEY. Inside a batch, puts kernels that do not depend on each other into stream.async.concurrent. | The device may run them at the same time. Only matters when the model has parallel branches.
+MaterializeCopyOnWrite | Adds a copy before an in-place write, if the old data may still be needed. | Without the copy, the write could destroy data that another operation still reads.
+EmplaceAllocations | Makes a kernel write its result directly into the larger buffer it belongs to. | Saves a temporary buffer and a copy.
+ReuseAllocations | Reuses memory that was just freed instead of allocating again. | Fewer allocations.
+AutomaticReferenceCounting | Adds the code that frees memory when its last user has finished. | Memory is released as early as is safe.
+MaterializeBuiltins | Replaces fills that the device cannot do directly (such as 64-bit values) with a small built-in kernel. | Every operation must be something the device supports.
+SyncInitializers | Makes the startup code wait until its device work is finished (timepoint.await sync). | The weights are fully loaded before the model is called.
+PropagateTimepoints | KEY. Passes timepoints from the work that produces data to the work that uses it (await(...) on the execute op). | Device work can wait for other device work directly, without stopping the host.
+ScheduleAllocation | KEY. Adds memory allocation (stream.resource.alloca and pack) and turns stream.async ops into stream.cmd ops with ro and wo memory ranges. | Until now, memory was only described. From here, every kernel has a real place to read and write.
+PackConstants | Puts all the weights into one buffer and adds the code that loads it at startup. | One large buffer is cheaper to load and manage than many small ones.
+LayoutSlices | Replaces stream.resource.pack with real byte offsets and a total size, rounded up for alignment. | Temporary results can share one buffer, and each kernel must know its exact position in it.
+PropagateSubranges | Passes the whole buffer plus an offset and length, instead of a piece of the buffer. | The compiler can then see that several values live in the same buffer. A later pass uses this.
+ElideTimepoints | Removes waits for work that is already known to be finished. | Fewer waits, less overhead.
+FuseDispatchBindings | Changes each kernel to take a whole buffer plus offsets. Inputs in the same buffer now share one binding. | Fewer bindings (buffer arguments) make each launch simpler, and allow more reuse of kernels.
+AnnotateDispatchArguments | Adds known facts to the kernel arguments, such as alignment = 64 and possible values. | Codegen sees only the kernel, so facts from the host side must be written there.
+AnnotateDispatchAssumptions | Adds util.assume.int inside the kernel, with the minimum, maximum and divisor of each number passed in. | Codegen can use these facts to produce simpler code.
+PackDispatchOperands | Converts the numbers passed to a kernel into i32 values. A 64-bit number becomes two i32 values. | The device interface accepts only i32 for these numbers.
+FoldUniformOperands | If a kernel always receives the same number, writes it inside the kernel as a constant and removes the argument. | Fewer arguments to pass, and codegen can use the exact value.
+
+# ---- Phase 8: executable sources (the first HAL step) ----
+MaterializeInterfaces | KEY. Turns stream.executable into hal.executable, with one variant for each target (CPU or CUDA). Kernel arguments become numbered bindings. | Codegen must know which device it compiles for, and in which numbered slot each buffer will arrive.
+
+# ---- Phase 11: HAL ----
+ConvertToHAL | KEY. Turns all stream ops in the host code into HAL ops: resources become buffers, timepoints become fences, and a batch becomes a command buffer that is sent to a queue. | The runtime does not know stream ops. It only knows devices, buffers, command buffers and fences.
+OutlineMemoizeRegions | KEY. Moves the recording of the command buffer out of the function and into startup code. The result is kept in a global. | The recorded work is the same on every call, so recording it once is enough.
+MaterializeResourceCaches | KEY. Adds startup code that loads each kernel (hal.executable.create) and keeps it in a global. | Loading a kernel is slow, so it must happen once and not on every call.
+ResolveTopologyQueries | Replaces the question "which kind of memory should this buffer use?" with a fixed answer. | The target device is known, so the compiler can answer now and the runtime need not ask.
+MemoizeDeviceQueries | Moves device queries (questions such as "can this device run this kernel format?") to startup, and keeps each answer in a global. | The compiled program must check the real machine, but a device property never changes while it runs. One query is enough.
+InitializeDevices | KEY. Adds startup code that goes through the available devices, picks the one that matches the target, and stores it in a global. | Until now @__device_0 was only a description of a device. The program needs a real one.
+LinkTargetExecutables | Runs the linking pass of one target. | Each target (CPU, CUDA) has its own way of linking.
+LinkAllExecutables | Runs linking for every target. | It is only the outer step that starts the others.
+LLVMCPULinkExecutables | Puts all CPU kernels into one executable. | One library is loaded, instead of one for each kernel, and the kernels can share code.
+LLVMGPULinkExecutables | Puts all GPU kernels into one executable. | One binary is loaded onto the GPU, instead of one for each kernel.
+SerializeTargetExecutables | KEY. Turns each kernel from LLVM IR into its final binary: machine code (ELF) for CPU, PTX for CUDA. | The device cannot run IR. It needs a real binary.
+SerializeAllExecutables | Runs serialization for every target. | It is only the outer step that starts the others.
+
+# ---- Phase 12: VM ----
+Conversion | KEY. Turns the whole host program into VM ops: functions, globals, constants and jumps. Every HAL op becomes a vm.call to a runtime function. | The runtime has a small virtual machine that runs only VM instructions.
+GlobalInitialization | KEY. Joins all startup blocks (vm.initializer) into one function, @__init, and exports it. | The runtime then calls one function when it loads the module, and everything is ready.
+HoistInlinedRodata | Moves constant data (the kernel binary, texts) out of the functions into vm.rodata. | Data belongs to the module. Functions only point to it.
+DeduplicateRodata | Keeps only one copy of equal constant data. | The same text is used in several places. One copy is enough.
+ConvertToYieldableCalls | Changes calls that may have to wait, such as hal.fence.await, so that the VM can pause there and continue later. | While the device works, the host thread is not blocked inside the VM.
+MaterializeRefDiscards | Adds vm.discard.refs where an object is used for the last time on a path. | Objects such as buffers are released early, so memory is free sooner.
+AnnotateFunctions | Marks functions with vm.yield (may pause) and vm.unwind (must release its objects if it stops early). | The next pass, ConvertToYieldableCalls, needs to know which functions may pause.
+DropUnusedCalls | Cleanup. Removes calls whose result nobody uses, if the call has no other effect. | Fewer instructions to run.
+SymbolDCE | Cleanup. Removes functions, imports and globals that nobody uses. DCE means Dead Code Elimination. | Conversion adds imports for all HAL functions, but a model uses only a few.
+DropEmptyModuleInitializers | Cleanup. Removes the startup and shutdown functions (@__init, @__deinit) if they are empty. | An empty function does nothing.
+SCFForLoopCanonicalization | Cleanup. Simplifies the conditions and bounds in loops. | In our models it mostly moves constants.
+
+# ---- Cleanup passes, run many times ----
+Canonicalizer | Cleanup. Simplifies the IR with small rules: removes unused operations, folds constants, reorders values. | Keeps the IR small and simple for the next pass. The program does the same thing.
+CSE | Cleanup. If the same operation appears twice, keeps one and reuses its result. | Avoids repeated work and makes patterns easier to match.
+Inliner | Cleanup. Replaces a call to a small function with the function's body, if there is one. | The optimizer can see through the call.
+SimplifyGlobalAccesses | Cleanup. Moves loads of globals to the start of a function and stores to the end, and removes repeated ones. | Keeps loads and stores out of the way, so more work can be grouped together.
+ApplyPatterns | Cleanup. Applies IREE's own simplification rules. | Handles cases that the standard Canonicalizer does not.
+FoldGlobals | Cleanup. Removes unused or duplicate globals, and replaces globals that have a known value with that value. | Fewer globals to load, and known values can be used directly.
+FuseGlobals | Cleanup. Merges globals that always hold the same value into one. | One value to keep and load instead of several copies.
+CombineInitializers | Cleanup. Joins several util.initializer blocks (code that runs once at startup) into one. | All the weights can then be loaded together.
+FixedPointIterator | Cleanup. Repeats a group of cleanup passes until nothing changes. | One simplification often makes another one possible. Usually only a marker attribute differs here.
+SCFToControlFlow | Turns scf.if into branches between blocks (cf.cond_br, ^bb1, ^bb2). | Later phases, down to the VM, work with simple branches.
+IPO | Cleanup. Optimizes across functions: removes arguments that are always the same, and results that nobody uses. | Fewer values to pass, and each function can use the known value directly.
+IREEAffineExpandIndexOps | Cleanup. Turns affine index calculations into simple add and multiply ops. | Later phases know only simple arithmetic. In our models it mostly moves constants.

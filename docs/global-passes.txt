@@ -1,0 +1,21 @@
+# Global passes: they do not belong to one dialect, and do the same thing wherever they run.
+# run.sh adds a globe to their file names.
+
+# from MLIR (the compiler framework that IREE is built on)
+Canonicalizer
+CSE
+Inliner
+SymbolDCE
+SCFToControlFlow
+SCFForLoopCanonicalization
+
+# from IREE's shared code (Dialect/Util/Transforms, and compiler/src/iree/compiler/Transforms)
+ApplyPatterns
+SimplifyGlobalAccesses
+FoldGlobals
+FuseGlobals
+CombineInitializers
+PropagateSubranges
+IPO
+FixedPointIterator
+IREEAffineExpandIndexOps
