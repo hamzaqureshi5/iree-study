@@ -1,0 +1,156 @@
+// PASS: RefineUsage
+// WHAT: KEY. Replaces resource<*> with the real use: external (input and output), constant 
+//       (weights), transient (temporary), variable (kept between calls). 
+// WHY: Each kind of memory is allocated and freed differently.
+
+// -----// IR Dump After RefineUsagePass: iree-stream-refine-usage ('builtin.module' operation) //----- //
+#executable_target_cuda_nvptx_fb = #hal.executable.target<"cuda", "cuda-nvptx-fb", {iree_codegen.target_info = #iree_gpu.target<arch = "sm_120", features = "+ptx87", wgp = <compute = fp64|fp32|fp16|int64|int32|int16|int8, storage = b64|b32|b16|b8, subgroup = shuffle|arithmetic, dot = dp4xi8toi32, mma = [<NV_MMA_SYNC_F32_16x8x16_F16>, <NV_MMA_SYNC_F16_16x8x16_F16>, <NV_MMA_SYNC_F32_16x8x16_BF16>, <NV_MMA_SYNC_F32_16x8x32_F8E4M3FN>, <NV_MMA_SYNC_F32_16x8x32_F8E5M2>, <NV_WMMA_F32_16x16x16_F16>, <NV_WMMA_F16_16x16x16_F16>], subgroup_size_choices = [32], max_workgroup_sizes = [1024, 1024, 64], max_thread_count_per_workgroup = 1024, max_workgroup_memory_bytes = 101376, max_workgroup_counts = [2147483647, 65535, 65535]>>}>
+#map = affine_map<(d0) -> (d0)>
+#device_target_cuda = #hal.device.target<"cuda", [#executable_target_cuda_nvptx_fb]> : !hal.device
+module attributes {stream.affinity.default = #hal.device.affinity<@__device_0>} {
+  util.global private @__device_0 = #device_target_cuda
+  util.global private @__constant_tensor_128x10xf32 : !stream.resource<constant>
+  util.global private @__constant_tensor_128xf32 : !stream.resource<constant>
+  util.global private @__constant_tensor_784x128xf32 : !stream.resource<constant>
+  util.initializer {
+    %c401408 = arith.constant 401408 : index
+    %c512 = arith.constant 512 : index
+    %c5120 = arith.constant 5120 : index
+    %cst = stream.async.constant on(#hal.device.affinity<@__device_0>) : !stream.resource<constant>{%c5120} = dense_resource<__elided__> : tensor<128x10xf32>
+    %cst_0 = stream.async.constant on(#hal.device.affinity<@__device_0>) : !stream.resource<constant>{%c512} = dense_resource<__elided__> : tensor<128xf32>
+    %cst_1 = stream.async.constant on(#hal.device.affinity<@__device_0>) : !stream.resource<constant>{%c401408} = dense_resource<__elided__> : tensor<784x128xf32>
+    util.global.store %cst, @__constant_tensor_128x10xf32 : !stream.resource<constant>
+    util.global.store %cst_0, @__constant_tensor_128xf32 : !stream.resource<constant>
+    util.global.store %cst_1, @__constant_tensor_784x128xf32 : !stream.resource<constant>
+    util.return
+  }
+  stream.executable private @predict_dispatch_0 {
+    stream.executable.export public @predict_dispatch_0_vecmat_128x784_f32 workgroups() -> (index, index, index) {
+      %x, %y, %z = iree_tensor_ext.dispatch.workgroup_count_from_slice()
+      stream.return %x, %y, %z : index, index, index
+    }
+    builtin.module {
+      func.func @predict_dispatch_0_vecmat_128x784_f32(%arg0: !stream.binding, %arg1: !stream.binding, %arg2: !stream.binding, %arg3: !stream.binding) {
+        %cst = arith.constant 0.000000e+00 : f32
+        %c0 = arith.constant 0 : index
+        %0 = stream.binding.subspan %arg0[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<784xf32>>
+        %1 = stream.binding.subspan %arg1[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<784x128xf32>>
+        %2 = stream.binding.subspan %arg2[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<128xf32>>
+        %3 = stream.binding.subspan %arg3[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<128xf32>>
+        %4 = iree_tensor_ext.dispatch.tensor.load %0, offsets = [0], sizes = [784], strides = [1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<784xf32>> -> tensor<784xf32>
+        %5 = iree_tensor_ext.dispatch.tensor.load %1, offsets = [0, 0], sizes = [784, 128], strides = [1, 1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<784x128xf32>> -> tensor<784x128xf32>
+        %6 = iree_tensor_ext.dispatch.tensor.load %2, offsets = [0], sizes = [128], strides = [1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<128xf32>> -> tensor<128xf32>
+        %7 = tensor.empty() : tensor<128xf32>
+        %8 = linalg.fill ins(%cst : f32) outs(%7 : tensor<128xf32>) -> tensor<128xf32>
+        %9 = linalg.vecmat ins(%4, %5 : tensor<784xf32>, tensor<784x128xf32>) outs(%8 : tensor<128xf32>) -> tensor<128xf32>
+        %10 = linalg.generic {indexing_maps = [#map, #map, #map], iterator_types = ["parallel"]} ins(%9, %6 : tensor<128xf32>, tensor<128xf32>) outs(%7 : tensor<128xf32>) {
+        ^bb0(%in: f32, %in_0: f32, %out: f32):
+          %11 = arith.addf %in, %in_0 : f32
+          %12 = arith.maximumf %11, %cst : f32
+          linalg.yield %12 : f32
+        } -> tensor<128xf32>
+        iree_tensor_ext.dispatch.tensor.store %10, %3, offsets = [0], sizes = [128], strides = [1] : tensor<128xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<128xf32>>
+        return
+      }
+    }
+  }
+  stream.executable private @predict_dispatch_1 {
+    stream.executable.export public @predict_dispatch_1_vecmat_10x128_f32 workgroups() -> (index, index, index) {
+      %x, %y, %z = iree_tensor_ext.dispatch.workgroup_count_from_slice()
+      stream.return %x, %y, %z : index, index, index
+    }
+    builtin.module {
+      func.func @predict_dispatch_1_vecmat_10x128_f32(%arg0: !stream.binding, %arg1: !stream.binding, %arg2: !stream.binding) {
+        %cst = arith.constant dense<[-0.11818973, 0.115988247, 0.0210834835, -0.0308276638, 0.0101165017, 0.119799189, 0.00523598073, 0.117924452, -0.217200637, -0.0239296928]> : tensor<10xf32>
+        %cst_0 = arith.constant 0.000000e+00 : f32
+        %c0 = arith.constant 0 : index
+        %0 = stream.binding.subspan %arg0[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<128xf32>>
+        %1 = stream.binding.subspan %arg1[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<128x10xf32>>
+        %2 = stream.binding.subspan %arg2[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<10xf32>>
+        %3 = iree_tensor_ext.dispatch.tensor.load %0, offsets = [0], sizes = [128], strides = [1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<128xf32>> -> tensor<128xf32>
+        %4 = iree_tensor_ext.dispatch.tensor.load %1, offsets = [0, 0], sizes = [128, 10], strides = [1, 1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<128x10xf32>> -> tensor<128x10xf32>
+        %5 = tensor.empty() : tensor<10xf32>
+        %6 = linalg.fill ins(%cst_0 : f32) outs(%5 : tensor<10xf32>) -> tensor<10xf32>
+        %7 = linalg.vecmat ins(%3, %4 : tensor<128xf32>, tensor<128x10xf32>) outs(%6 : tensor<10xf32>) -> tensor<10xf32>
+        %8 = linalg.generic {indexing_maps = [#map, #map, #map], iterator_types = ["parallel"]} ins(%7, %cst : tensor<10xf32>, tensor<10xf32>) outs(%5 : tensor<10xf32>) {
+        ^bb0(%in: f32, %in_1: f32, %out: f32):
+          %9 = arith.addf %in, %in_1 : f32
+          linalg.yield %9 : f32
+        } -> tensor<10xf32>
+        iree_tensor_ext.dispatch.tensor.store %8, %2, offsets = [0], sizes = [10], strides = [1] : tensor<10xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<10xf32>>
+        return
+      }
+    }
+  }
+  stream.executable private @predict_dispatch_2 {
+    stream.executable.export public @predict_dispatch_2_softmax_1x10xf32_dispatch_tensor_store workgroups() -> (index, index, index) {
+      %x, %y, %z = iree_tensor_ext.dispatch.workgroup_count_from_slice()
+      stream.return %x, %y, %z : index, index, index
+    }
+    builtin.module {
+      func.func @predict_dispatch_2_softmax_1x10xf32_dispatch_tensor_store(%arg0: !stream.binding, %arg1: !stream.binding) {
+        %c0 = arith.constant 0 : index
+        %0 = stream.binding.subspan %arg0[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<1x10xf32>>
+        %1 = stream.binding.subspan %arg1[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<1x10xf32>>
+        %2 = iree_tensor_ext.dispatch.tensor.load %0, offsets = [0, 0], sizes = [1, 10], strides = [1, 1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<1x10xf32>> -> tensor<1x10xf32>
+        %3 = tensor.empty() : tensor<1x10xf32>
+        %4 = linalg.softmax dimension(1) ins(%2 : tensor<1x10xf32>) outs(%3 : tensor<1x10xf32>) -> tensor<1x10xf32>
+        iree_tensor_ext.dispatch.tensor.store %4, %1, offsets = [0, 0], sizes = [1, 10], strides = [1, 1] : tensor<1x10xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<1x10xf32>>
+        return
+      }
+    }
+  }
+  util.func public @predict(%arg0: !hal.buffer_view) -> !hal.buffer_view attributes {iree.abi.stub, iree.reflection = {abi = "sip", abiv = 1 : i32, iree.abi.declaration = "sync func @predict(%input0: tensor<1x28x28x1xf32>) -> (%output0: tensor<1x10xf32>)", sip = "I8!S5!k0_0R3!_0"}} {
+    %c401408 = arith.constant 401408 : index
+    %c5120 = arith.constant 5120 : index
+    %c1 = arith.constant 1 : index
+    %c28 = arith.constant 28 : index
+    %c3136 = arith.constant 3136 : index
+    %c512 = arith.constant 512 : index
+    %c0 = arith.constant 0 : index
+    %c40 = arith.constant 40 : index
+    %__constant_tensor_128x10xf32 = util.global.load immutable @__constant_tensor_128x10xf32 : !stream.resource<constant>
+    %__constant_tensor_128xf32 = util.global.load immutable @__constant_tensor_128xf32 : !stream.resource<constant>
+    %__constant_tensor_784x128xf32 = util.global.load immutable @__constant_tensor_784x128xf32 : !stream.resource<constant>
+    %0 = stream.async.clone on(#hal.device.affinity<@__device_0>) %__constant_tensor_128x10xf32 : !stream.resource<constant>{%c5120} -> !stream.resource<constant>{%c5120}
+    %1 = stream.async.clone on(#hal.device.affinity<@__device_0>) %__constant_tensor_128xf32 : !stream.resource<constant>{%c512} -> !stream.resource<constant>{%c512}
+    %2 = stream.async.clone on(#hal.device.affinity<@__device_0>) %__constant_tensor_784x128xf32 : !stream.resource<constant>{%c401408} -> !stream.resource<constant>{%c401408}
+    %element_type_f32 = hal.element_type<f32> : i32
+    %dense_row_major = hal.encoding_type<dense_row_major> : i32
+    hal.buffer_view.assert<%arg0 : !hal.buffer_view> message("input0") shape([%c1, %c28, %c28, %c1]) type(%element_type_f32) encoding(%dense_row_major)
+    %3 = stream.tensor.import on(#hal.device.affinity<@__device_0>) %arg0 : !hal.buffer_view -> tensor<1x28x28x1xf32> in !stream.resource<external>{%c3136}
+    %4 = stream.async.dispatch on(#hal.device.affinity<@__device_0>) @predict_dispatch_0::@predict_dispatch_0_vecmat_128x784_f32(%3[%c0 to %c3136 for %c3136], %2[%c0 to %c401408 for %c401408], %1[%c0 to %c512 for %c512]) : (!stream.resource<external>{%c3136}, !stream.resource<constant>{%c401408}, !stream.resource<constant>{%c512}) -> !stream.resource<transient>{%c512}
+    %5 = stream.async.dispatch on(#hal.device.affinity<@__device_0>) @predict_dispatch_1::@predict_dispatch_1_vecmat_10x128_f32(%4[%c0 to %c512 for %c512], %0[%c0 to %c5120 for %c5120]) : (!stream.resource<transient>{%c512}, !stream.resource<constant>{%c5120}) -> !stream.resource<transient>{%c40}
+    %6 = stream.async.dispatch on(#hal.device.affinity<@__device_0>) @predict_dispatch_2::@predict_dispatch_2_softmax_1x10xf32_dispatch_tensor_store(%5[%c0 to %c40 for %c40]) : (!stream.resource<transient>{%c40}) -> !stream.resource<external>{%c40}
+    %7 = stream.tensor.export on(#hal.device.affinity<@__device_0>) %6 : tensor<1x10xf32> in !stream.resource<external>{%c40} -> !hal.buffer_view
+    util.return %7 : !hal.buffer_view
+  }
+}
+
+
+
+// ===== EXAMPLE: what this pass does (small) =====
+// IN SHORT: decide what each memory is used for.
+//
+// CONCEPT:
+//   Every resource has a lifetime: who creates it, who uses it, and how long it must live.
+//   Weights live as long as the program, a temporary result only for one call.
+//   The pass follows each resource through the whole program and writes its lifetime in the type.
+//
+// BEFORE:
+//   %a      = stream.async.cast %input : external -> *           // label only: external to "unknown"
+//   %b      = stream.async.dispatch @kernel(%a) : * -> *         // run the kernel, use of memory unknown
+//   %output = stream.async.cast %b : * -> external               // label only: "unknown" to external
+//
+// AFTER:
+//   %output = stream.async.dispatch @kernel(%input) : external -> external
+//
+// WHAT CHANGED:
+//   1. Every * became external, because this memory is the model's input and output.
+//   2. Both casts were deleted. They only changed the label, and now the labels already match.
+//   3. The kernel now uses %input directly. It still does the same work.
+//
+// WHY IT CHANGED:
+//   - The compiler must know the use before it can allocate the memory.
+//   - external: the caller still uses it, so it cannot be freed or shared after the kernel.
+//   - transient: temporary, so it can share a buffer and be freed after the call.

@@ -1,0 +1,157 @@
+[module@2+00000000]    <block>
+[module@2+00000001]    %r0 = vm.const.ref.zero
+[module@2+00000004]    %i0 = vm.const.i32 1  // 0x00000001
+[module@2+0000000B]    %r1 = vm.const.ref.zero
+[module@2+0000000E]    %i2:3 = vm.const.i64 1  // 0x0000000000000001
+[module@2+00000019]    %i1 = vm.const.i32 18  // 0x00000012
+[module@2+00000020]    %i4:5 = vm.const.i64 -1  // 0xFFFFFFFFFFFFFFFF
+[module@2+0000002B]    %i6 = vm.const.i32 14  // 0x0000000E
+[module@2+00000032]    %i7 = vm.const.i32 -1  // 0xFFFFFFFF
+[module@2+00000039]    %i8 = vm.const.i32.zero
+[module@2+0000003C]    %i10:11 = vm.const.i64.zero
+[module@2+0000003F]    %r2 = vm.const.ref.zero
+[module@2+00000042]    %i9 = vm.const.i32 48  // 0x00000030
+[module@2+00000049]    %i12 = vm.const.i32 527363  // 0x00080C03
+[module@2+00000050]    %i14:15 = vm.const.i64 407040  // 0x0000000000063600
+[module@2+0000005B]    %r3 = vm.const.ref.rodata 0  // 407040b
+[module@2+00000062]    %i13 = vm.call @hal.devices.count()
+[module@2+0000006E]    %i16:17 = vm.ext.i32.i64.s %i13(1)
+[module@2+00000073]    vm.br ^0000008E(%r1(null)->%r4, %i11(0)->%i19, %i11(0)->%i21, %i10(0)->%i18, %i10(0)->%i20)
+[module@2+0000008F]    %i13 = vm.cmp.nz.ref %r4(null)
+[module@2+00000094]    %i13 = vm.xor.i32 %i13(0), %i0(1)
+[module@2+0000009B]    %i22 = vm.cmp.lt.i64.s %i18:19(0), %i16:17(1)
+[module@2+000000A2]    %i22 = vm.and.i32 %i13(1), %i22(1)
+[module@2+000000A9]    vm.cond_br %i22(1), ^000000B8(), ^00000196()
+[module@2+000000B9]    vm.discard.refs %r4(null)
+[module@2+000000BE]    %i22 = vm.trunc.i64.i32 %i18:19(0)
+[module@2+000000C3]    %r5 = vm.call @hal.devices.get(%i22(0))
+[module@2+000000D0]    %r6 = vm.const.ref.rodata 1  // 13b
+[module@2+000000D7]    %r7 = vm.const.ref.rodata 2  // 6b
+[module@2+000000DE]    %i22, %i24 = vm.call @hal.device.query.i64(%r5(!hal.device/0x563a85c945c0), %R6(!vm.buffer/0x563a85c878a0), %R7(!vm.buffer/0x563a85c878d0))
+[module@2+000000F2]    %i23 = vm.cmp.nz.i64 %i24:25(1)
+[module@2+000000F7]    %i23 = vm.select.i32 %i22(1) ? %i23(1) : %i8(0)
+[module@2+00000100]    vm.cond_br %i23(1), ^00000114(), ^00000150(%i8(0)->%i22)
+[module@2+00000115]    %r6 = vm.const.ref.rodata 3  // 21b
+[module@2+0000011C]    %r7 = vm.const.ref.rodata 4  // 19b
+[module@2+00000123]    %i22, %i24 = vm.call @hal.device.query.i64(%r5(!hal.device/0x563a85c945c0), %R6(!vm.buffer/0x563a85c87900), %R7(!vm.buffer/0x563a85c87930))
+[module@2+00000136]    %i23 = vm.cmp.nz.i64 %i24:25(1)
+[module@2+0000013B]    %i23 = vm.select.i32 %i22(1) ? %i23(1) : %i8(0)
+[module@2+00000144]    vm.br ^00000150(%i23(1)->%i22)
+[module@2+00000151]    %i23 = vm.cmp.eq.i64 %i20:21(0), %i10:11(0)
+[module@2+00000158]    %i24:25 = vm.select.i64 %i22(1) ? %i2:3(1) : %i10:11(0)
+[module@2+00000161]    %i24:25 = vm.add.i64 %i20:21(0), %i24:25(1)
+[module@2+00000168]    %i23 = vm.and.i32 %i22(1), %i23(1)
+[module@2+0000016F]    %r5 = vm.select.ref %i23(1) ? %R5(!hal.device/0x563a85c945c0) : %r1(null) -> !hal.device
+[module@2+0000017C]    %i18:19 = vm.add.i64 %i18:19(0), %i2:3(1)
+[module@2+00000183]    vm.br ^0000008E(%R5(!hal.device/0x563a85c945c0)->%r4, %i25(0)->%i21, %i24(1)->%i20)
+[module@2+0000008F]    %i13 = vm.cmp.nz.ref %r4(!hal.device/0x563a85c945c0)
+[module@2+00000094]    %i13 = vm.xor.i32 %i13(1), %i0(1)
+[module@2+0000009B]    %i22 = vm.cmp.lt.i64.s %i18:19(1), %i16:17(1)
+[module@2+000000A2]    %i22 = vm.and.i32 %i13(0), %i22(0)
+[module@2+000000A9]    vm.cond_br %i22(0), ^000000B8(), ^00000196()
+[module@2+00000197]    vm.discard.refs %r1(null)
+[module@2+0000019C]    vm.cond_br %i13(0), ^000001AC(), ^00000978()
+[module@2+00000979]    %r1 = vm.const.ref.rodata 3  // 21b
+[module@2+00000980]    %r5 = vm.const.ref.rodata 4  // 19b
+[module@2+00000987]    %i1, %i2 = vm.call @hal.device.query.i64(%r4(!hal.device/0x563a85c945c0), %R1(!vm.buffer/0x563a85c87900), %r5(!vm.buffer/0x563a85c87930))
+[module@2+0000099A]    %i13 = vm.cmp.nz.i64 %i2:3(1)
+[module@2+0000099F]    %i13 = vm.select.i32 %i1(1) ? %i13(1) : %i8(0)
+[module@2+000009A8]    %i2:3 = vm.select.i64 %i13(1) ? %i10:11(0) : %i4:5(-1)
+[module@2+000009B1]    %i1 = vm.cmp.eq.i64 %i2:3(0), %i10:11(0)
+[module@2+000009B8]    vm.global.store.ref %r4(!hal.device/0x563a85c945c0), .refs[0] : !hal.device
+[module@2+000009C3]    vm.cond_br %i1(1), ^000009D2(), ^00000A4C()
+[module@2+000009D3]    %r1 = vm.const.ref.rodata 5  // 6552b
+[module@2+000009DA]    %r6 = vm.call @hal.executable.create(%R4(!hal.device/0x563a85c945c0), %i4(4294967295), %R5(!vm.buffer/0x563a85c87930), %R1(!vm.buffer/0x563a85c87960), %R0(null))
+[module@2+000009F0]    %r1 = vm.global.load.ref .refs[0](!hal.device/0x563a85c945c0) : !hal.device
+[module@2+000009FB]    %r7 = vm.call @hal.device.allocator(%r1(!hal.device/0x563a85c945c0))
+[module@2+00000A08]    %r8 = vm.call @hal.allocator.import(%r7(!hal.allocator/0x563a85c94480), %i0(1), %i4(4294967295), %i9(48), %i12(527363), %r3(!vm.buffer/0x563a85c87870), %i10(0), %i14(407040))
+[module@2+00000A24]    %i1 = vm.cmp.nz.ref %r8(null)
+[module@2+00000A29]    vm.global.store.ref %R6(!hal.executable/0x563a85ca81a0), .refs[1] : !hal.executable
+[module@2+00000A34]    vm.cond_br %i1(0), ^00000B4E(%R2(null)->%r0, %R8(null)->%r2), ^00000ADA()
+[module@2+00000ADB]    vm.discard.refs %r8(null)
+[module@2+00000AE0]    %r0 = vm.call @hal.allocator.allocate(%R7(!hal.allocator/0x563a85c94480), %i4(4294967295), %i9(48), %i12(527363), %i14(407040))
+[module@2+00000AF6]    %r4 = vm.call @hal.ex.file.from_memory(%r1(!hal.device/0x563a85c945c0), %i4(4294967295), %i0(1), %R3(!vm.buffer/0x563a85c87870), %i10(0), %i14(407040), %i8(0))
+[module@2+00000B10]    %r5 = vm.call @hal.fence.create(%r1(!hal.device/0x563a85c945c0), %i10(0))
+[module@2+00000B20]    vm.call @hal.device.queue.read(%R1(!hal.device/0x563a85c945c0), %i4(4294967295), %R2(null), %r5(!hal.fence/0x563a85ca8640), %R4(!hal.file/0x563a85ca8490), %i10(0), %r0(!hal.buffer/0x756bfff77020), %i10(0), %i14(407040), %i10(0))
+[module@2+00000B3E]    vm.br ^00000B64(%R0(!hal.buffer/0x756bfff77020)->%r1, %R5(!hal.fence/0x563a85ca8640)->%r0)
+[module@2+00000B65]    vm.call.variadic.yieldable @hal.fence.await segments[65535, 65535, 1](%i7(4294967295), %i10(0), %R0(!hal.fence/0x563a85ca8640)) -> ^00000B82(%i0)
+[module@2+00000B83]    vm.cond_br %i0(0), ^00000BB8(), ^00000B92()
+[module@2+00000B93]    vm.global.store.ref %R1(!hal.buffer/0x756bfff77020), .refs[2] : !hal.buffer
+[module@2+00000B9E]    %r0 = vm.call @module.__init()
+[module.__init+00000000]    <block>
+[module.__init+00000001]    %i0 = vm.const.i32 13  // 0x0000000D
+[module.__init+00000008]    %i1 = vm.const.i32 28  // 0x0000001C
+[module.__init+0000000F]    %i2 = vm.const.i32 2  // 0x00000002
+[module.__init+00000016]    %r0 = vm.const.ref.zero
+[module.__init+00000019]    %i3 = vm.const.i32 1  // 0x00000001
+[module.__init+00000020]    %i4 = vm.const.i32 4  // 0x00000004
+[module.__init+00000027]    %i5 = vm.const.i32 3  // 0x00000003
+[module.__init+0000002E]    %i6 = vm.const.i32.zero
+[module.__init+00000031]    %i8:9 = vm.const.i64 40  // 0x0000000000000028
+[module.__init+0000003C]    %i10:11 = vm.const.i64 576  // 0x0000000000000240
+[module.__init+00000047]    %i12:13 = vm.const.i64 407040  // 0x0000000000063600
+[module.__init+00000052]    %i14:15 = vm.const.i64 3136  // 0x0000000000000C40
+[module.__init+0000005D]    %i16:17 = vm.const.i64.zero
+[module.__init+00000060]    %i18:19 = vm.const.i64 -1  // 0xFFFFFFFFFFFFFFFF
+[module.__init+0000006B]    %r1 = vm.global.load.ref .refs[0](!hal.device/0x563a85c945c0) : !hal.device
+[module.__init+00000076]    %r2 = vm.global.load.ref .refs[2](!hal.buffer/0x756bfff77020) : !hal.buffer
+[module.__init+00000081]    %r3 = vm.global.load.ref .refs[1](!hal.executable/0x563a85ca81a0) : !hal.executable
+[module.__init+0000008C]    %r4 = vm.call @hal.command_buffer.create(%R1(!hal.device/0x563a85c945c0), %i6(0), %i5(3), %i18(4294967295), %i5(3))
+[module.__init+000000A2]    %r1 = vm.const.ref.rodata 6  // 37b
+[module.__init+000000A9]    %i18 = vm.call @hal.executable.lookup.function(%r3(!hal.executable/0x563a85ca81a0), %R1(!vm.buffer/0x563a85c87990))
+[module.__init+000000B8]    vm.call.variadic @hal.command_buffer.dispatch segments[65535, 65535, 65535, 65535, 65535, 65535, 65535, 0, 3](%r4(!hal.command_buffer/0x563a85caa7b0), %r3(!hal.executable/0x563a85ca81a0), %i18(0), %i4(4), %i3(1), %i3(1), %i16(0), %i6(0), %i6(0), %r0(null), %i16(0), %i14(3136), %i6(0), %i6(0), %r2(!hal.buffer/0x756bfff77020), %i16(0), %i12(407040), %i6(0), %i2(2), %r0(null), %i16(0), %i10(576))
+[module.__init+00000102]    vm.call @hal.command_buffer.execution_barrier(%r4(!hal.command_buffer/0x563a85caa7b0), %i1(28), %i0(13), %i16(0))
+[module.__init+00000114]    %r1 = vm.const.ref.rodata 7  // 36b
+[module.__init+0000011B]    %i4 = vm.call @hal.executable.lookup.function(%r3(!hal.executable/0x563a85ca81a0), %R1(!vm.buffer/0x563a85c879c0))
+[module.__init+0000012A]    vm.call.variadic @hal.command_buffer.dispatch segments[65535, 65535, 65535, 65535, 65535, 65535, 65535, 0, 3](%r4(!hal.command_buffer/0x563a85caa7b0), %r3(!hal.executable/0x563a85ca81a0), %i4(1), %i3(1), %i3(1), %i3(1), %i16(0), %i6(0), %i2(2), %r0(null), %i16(0), %i10(576), %i6(0), %i6(0), %R2(!hal.buffer/0x756bfff77020), %i16(0), %i12(407040), %i6(0), %i2(2), %r0(null), %i16(0), %i10(576))
+[module.__init+00000174]    vm.call @hal.command_buffer.execution_barrier(%r4(!hal.command_buffer/0x563a85caa7b0), %i1(28), %i0(13), %i16(0))
+[module.__init+00000186]    %r1 = vm.const.ref.rodata 8  // 57b
+[module.__init+0000018D]    %i4 = vm.call @hal.executable.lookup.function(%r3(!hal.executable/0x563a85ca81a0), %R1(!vm.buffer/0x563a85c879f0))
+[module.__init+0000019C]    vm.call.variadic @hal.command_buffer.dispatch segments[65535, 65535, 65535, 65535, 65535, 65535, 65535, 0, 2](%r4(!hal.command_buffer/0x563a85caa7b0), %R3(!hal.executable/0x563a85ca81a0), %i4(2), %i3(1), %i3(1), %i3(1), %i16(0), %i6(0), %i2(2), %r0(null), %i16(0), %i10(576), %i6(0), %i3(1), %R0(null), %i16(0), %i8(40))
+[module.__init+000001DC]    vm.call @hal.command_buffer.execution_barrier(%r4(!hal.command_buffer/0x563a85caa7b0), %i1(28), %i0(13), %i16(0))
+[module.__init+000001EE]    vm.call @hal.command_buffer.finalize(%r4(!hal.command_buffer/0x563a85caa7b0))
+[module.__init+000001FA]    vm.return %R4(!hal.command_buffer/0x563a85caa7b0)
+[module@2+00000BAA]    vm.global.store.ref %R0(!hal.command_buffer/0x563a85caa7b0), .refs[3] : !hal.command_buffer
+[module@2+00000BB5]    vm.return
+[module@1+00000000]    <block>
+[module@1+00000001]    %i0 = vm.const.i32 16  // 0x00000010
+[module@1+00000008]    %i1 = vm.const.i32 1  // 0x00000001
+[module@1+0000000F]    %i2 = vm.const.i32 553648160  // 0x21000020
+[module@1+00000016]    %i3 = vm.const.i32 3075  // 0x00000C03
+[module@1+0000001D]    %i4 = vm.const.i32 48  // 0x00000030
+[module@1+00000024]    %i6:7 = vm.const.i64 40  // 0x0000000000000028
+[module@1+0000002F]    %i8:9 = vm.const.i64.zero
+[module@1+00000032]    %i10:11 = vm.const.i64 3136  // 0x0000000000000C40
+[module@1+0000003D]    %i12:13 = vm.const.i64 28  // 0x000000000000001C
+[module@1+00000048]    %i14:15 = vm.const.i64 1  // 0x0000000000000001
+[module@1+00000053]    %i16:17 = vm.const.i64 576  // 0x0000000000000240
+[module@1+0000005E]    %i18:19 = vm.const.i64 -1  // 0xFFFFFFFFFFFFFFFF
+[module@1+00000069]    %r1 = vm.const.ref.zero
+[module@1+0000006C]    %i5 = vm.const.i32 -1  // 0xFFFFFFFF
+[module@1+00000073]    %i20:21 = vm.const.i64 10  // 0x000000000000000A
+[module@1+0000007E]    %r2 = vm.global.load.ref .refs[0](!hal.device/0x563a85c945c0) : !hal.device
+[module@1+00000089]    %r3 = vm.global.load.ref .refs[3](!hal.command_buffer/0x563a85caa7b0) : !hal.command_buffer
+[module@1+00000094]    %r4 = vm.const.ref.rodata 9  // 6b
+[module@1+0000009B]    vm.call.variadic @hal.buffer_view.assert segments[65535, 65535, 65535, 65535, 4](%r0(!hal.buffer_view/0x563a85cb6050), %R4(!vm.buffer/0x563a85c87a20), %i2(553648160), %i1(1), %i14(1), %i12(28), %i12(28), %i14(1))
+[module@1+000000C0]    %r4 = vm.call @hal.buffer_view.buffer(%R0(!hal.buffer_view/0x563a85cb6050))
+[module@1+000000CE]    %r0 = vm.call @hal.device.allocator(%r2(!hal.device/0x563a85c945c0))
+[module@1+000000DC]    %r5 = vm.const.ref.rodata 10  // 6b
+[module@1+000000E3]    vm.call @hal.buffer.assert(%r4(!hal.buffer/0x563a85cb5360), %R5(!vm.buffer/0x563a85c87a50), %R0(!hal.allocator/0x563a85c94480), %i10(3136), %i0(16), %i3(3075))
+[module@1+000000F8]    %r0 = vm.call @hal.fence.create(%r2(!hal.device/0x563a85c945c0), %i8(0))
+[module@1+00000108]    %r5 = vm.call @hal.device.queue.alloca(%r2(!hal.device/0x563a85c945c0), %i18(4294967295), %r1(null), %r0(!hal.fence/0x563a85cb77a0), %i8(0), %i4(48), %i3(3075), %i6(40), %i8(0))
+[module@1+00000126]    %r6 = vm.call @hal.fence.create(%r2(!hal.device/0x563a85c945c0), %i8(0))
+[module@1+00000136]    %r7 = vm.call @hal.device.queue.alloca(%r2(!hal.device/0x563a85c945c0), %i18(4294967295), %R1(null), %r6(!hal.fence/0x563a85cb7a90), %i8(0), %i4(48), %i3(3075), %i16(576), %i8(0))
+[module@1+00000154]    %r6 = vm.call.variadic @hal.fence.join segments[65535, 2](%i8(0), %R0(!hal.fence/0x563a85cb77a0), %R6(!hal.fence/0x563a85cb7a90))
+[module@1+0000016C]    %r0 = vm.call @hal.fence.create(%r2(!hal.device/0x563a85c945c0), %i8(0))
+[module@1+0000017C]    vm.call.variadic @hal.device.queue.execute.indirect segments[65535, 65535, 65535, 65535, 65535, 65535, 3](%r2(!hal.device/0x563a85c945c0), %i18(4294967295), %R6(!hal.fence/0x563a85cb7d00), %r0(!hal.fence/0x563a85cb7dd0), %R3(!hal.command_buffer/0x563a85caa7b0), %i8(0), %R4(!hal.buffer/0x563a85cb5360), %i8(0), %i10(3136), %r5(!hal.buffer/0x563a85cb77e0), %i8(0), %i6(40), %r7(!hal.buffer/0x563a85cb7ad0), %i8(0), %i16(576))
+[module@1+000001B4]    %r1 = vm.call @hal.fence.create(%r2(!hal.device/0x563a85c945c0), %i8(0))
+[module@1+000001C4]    vm.call @hal.device.queue.dealloca(%R2(!hal.device/0x563a85c945c0), %i18(4294967295), %R0(!hal.fence/0x563a85cb7dd0), %r1(!hal.fence/0x563a85cb8010), %R7(!hal.buffer/0x563a85cb7ad0), %i8(0))
+[module@1+000001DA]    vm.call.variadic.yieldable @hal.fence.await segments[65535, 65535, 1](%i5(4294967295), %i8(0), %R1(!hal.fence/0x563a85cb8010)) -> ^000001F8(%i0)
+[module@1+000001F9]    vm.cond_br %i0(0), ^00000236(), ^00000208()
+[module@1+00000209]    %r0 = vm.call.variadic @hal.buffer_view.create segments[65535, 65535, 65535, 65535, 65535, 2](%R5(!hal.buffer/0x563a85cb77e0), %i8(0), %i6(40), %i2(553648160), %i1(1), %i14(1), %i20(10))
+[module@1+00000230]    vm.return %R0(!hal.buffer_view/0x563a85cba130)
+Device: local-task
+[[ iree_hal_allocator_t memory statistics ]]
+  HOST_LOCAL:           40B peak /           40B allocated /           40B freed /            0B live
+DEVICE_LOCAL:       410176B peak /       410176B allocated /       410176B freed /            0B live
+

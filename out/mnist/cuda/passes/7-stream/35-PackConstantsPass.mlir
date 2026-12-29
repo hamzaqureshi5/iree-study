@@ -1,0 +1,205 @@
+// PASS: PackConstants
+// WHAT: Puts all the weights into one buffer and adds the code that loads it at startup. 
+// WHY: One large buffer is cheaper to load and manage than many small ones.
+
+// -----// IR Dump After PackConstantsPass: iree-stream-pack-constants ('util.initializer' operation) //----- //
+#composite_of_407040b = #util.composite<407040xi8, [
+    dense_resource<__elided__> : tensor<128x10xf32>,
+    dense_resource<__elided__> : tensor<128xf32>,
+    dense_resource<__elided__> : tensor<784x128xf32>,
+]>
+#executable_target_cuda_nvptx_fb = #hal.executable.target<"cuda", "cuda-nvptx-fb", {iree_codegen.target_info = #iree_gpu.target<arch = "sm_120", features = "+ptx87", wgp = <compute = fp64|fp32|fp16|int64|int32|int16|int8, storage = b64|b32|b16|b8, subgroup = shuffle|arithmetic, dot = dp4xi8toi32, mma = [<NV_MMA_SYNC_F32_16x8x16_F16>, <NV_MMA_SYNC_F16_16x8x16_F16>, <NV_MMA_SYNC_F32_16x8x16_BF16>, <NV_MMA_SYNC_F32_16x8x32_F8E4M3FN>, <NV_MMA_SYNC_F32_16x8x32_F8E5M2>, <NV_WMMA_F32_16x16x16_F16>, <NV_WMMA_F16_16x16x16_F16>], subgroup_size_choices = [32], max_workgroup_sizes = [1024, 1024, 64], max_thread_count_per_workgroup = 1024, max_workgroup_memory_bytes = 101376, max_workgroup_counts = [2147483647, 65535, 65535]>>}>
+#map = affine_map<(d0) -> (d0)>
+#device_target_cuda = #hal.device.target<"cuda", [#executable_target_cuda_nvptx_fb]> : !hal.device
+module attributes {stream.affinity.default = #hal.device.affinity<@__device_0>} {
+  util.global private @__device_0 = #device_target_cuda
+  util.global private mutable @__constant_tensor_128x10xf32__timepoint = #stream.timepoint<immediate> : !stream.timepoint
+  util.global private @__constant_tensor_128x10xf32 : !stream.resource<constant>
+  util.global private @__constant_tensor_128xf32 : !stream.resource<constant>
+  util.global private @__constant_tensor_784x128xf32 : !stream.resource<constant>
+  util.initializer {
+    %0 = stream.timepoint.immediate => !stream.timepoint
+    %c401408 = arith.constant 401408 : index
+    %c512 = arith.constant 512 : index
+    %c5120 = arith.constant 5120 : index
+    %1 = stream.timepoint.immediate => !stream.timepoint
+    %buffer_cst = util.buffer.constant <alignment = 64> : !util.buffer = #composite_of_407040b
+    %c407040 = arith.constant 407040 : index
+    %c0 = arith.constant 0 : index
+    %did_map, %result = stream.resource.try_map on(#hal.device.affinity<@__device_0>) %buffer_cst[%c0] : !util.buffer -> i1, !stream.resource<constant>{%c407040}
+    %c0_i64 = arith.constant 0 : i64
+    %2:2 = scf.if %did_map -> (!stream.timepoint, !stream.resource<constant>) {
+      scf.yield %1, %result : !stream.timepoint, !stream.resource<constant>
+    } else {
+      %9 = stream.resource.alloc uninitialized on(#hal.device.affinity<@__device_0>) : !stream.resource<constant>{%c407040}
+      %file = stream.file.constant on(#hal.device.affinity<@__device_0>) %buffer_cst[%c0 for %c407040] : !util.buffer{%c407040} -> !stream.file
+      %10 = stream.file.read on(#hal.device.affinity<@__device_0>) await(%1) => %file[%c0_i64], %9[%c0], %c407040 : !stream.file -> !stream.resource<constant>{%c407040} => !stream.timepoint
+      scf.yield %10, %9 : !stream.timepoint, !stream.resource<constant>
+    }
+    %3 = stream.resource.subview %2#1[%c0] : !stream.resource<constant>{%c407040} -> !stream.resource<constant>{%c5120}
+    %4 = stream.resource.subview %2#1[%c5120] : !stream.resource<constant>{%c407040} -> !stream.resource<constant>{%c512}
+    %c5632 = arith.constant 5632 : index
+    %5 = stream.resource.subview %2#1[%c5632] : !stream.resource<constant>{%c407040} -> !stream.resource<constant>{%c401408}
+    %6 = stream.cmd.execute once on(#hal.device.affinity<@__device_0>) with() {
+    } => !stream.timepoint
+    %7 = stream.timepoint.join max(%2#0, %6) => !stream.timepoint
+    %8:3 = stream.timepoint.await sync %7 => %3, %4, %5 : !stream.resource<constant>{%c5120}, !stream.resource<constant>{%c512}, !stream.resource<constant>{%c401408}
+    util.global.store %8#0, @__constant_tensor_128x10xf32 : !stream.resource<constant>
+    util.global.store %0, @__constant_tensor_128x10xf32__timepoint : !stream.timepoint
+    util.global.store %8#1, @__constant_tensor_128xf32 : !stream.resource<constant>
+    util.global.store %8#2, @__constant_tensor_784x128xf32 : !stream.resource<constant>
+    util.return
+  }
+  stream.executable private @predict_dispatch_0 {
+    stream.executable.export public @predict_dispatch_0_vecmat_128x784_f32 workgroups() -> (index, index, index) {
+      %x, %y, %z = iree_tensor_ext.dispatch.workgroup_count_from_slice()
+      stream.return %x, %y, %z : index, index, index
+    }
+    builtin.module {
+      func.func @predict_dispatch_0_vecmat_128x784_f32(%arg0: !stream.binding, %arg1: !stream.binding, %arg2: !stream.binding, %arg3: !stream.binding) {
+        %cst = arith.constant 0.000000e+00 : f32
+        %c0 = arith.constant 0 : index
+        %0 = stream.binding.subspan %arg0[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<784xf32>>
+        %1 = stream.binding.subspan %arg1[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<784x128xf32>>
+        %2 = stream.binding.subspan %arg2[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<128xf32>>
+        %3 = stream.binding.subspan %arg3[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<128xf32>>
+        %4 = iree_tensor_ext.dispatch.tensor.load %0, offsets = [0], sizes = [784], strides = [1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<784xf32>> -> tensor<784xf32>
+        %5 = iree_tensor_ext.dispatch.tensor.load %1, offsets = [0, 0], sizes = [784, 128], strides = [1, 1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<784x128xf32>> -> tensor<784x128xf32>
+        %6 = iree_tensor_ext.dispatch.tensor.load %2, offsets = [0], sizes = [128], strides = [1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<128xf32>> -> tensor<128xf32>
+        %7 = tensor.empty() : tensor<128xf32>
+        %8 = linalg.fill ins(%cst : f32) outs(%7 : tensor<128xf32>) -> tensor<128xf32>
+        %9 = linalg.vecmat ins(%4, %5 : tensor<784xf32>, tensor<784x128xf32>) outs(%8 : tensor<128xf32>) -> tensor<128xf32>
+        %10 = linalg.generic {indexing_maps = [#map, #map, #map], iterator_types = ["parallel"]} ins(%9, %6 : tensor<128xf32>, tensor<128xf32>) outs(%7 : tensor<128xf32>) {
+        ^bb0(%in: f32, %in_0: f32, %out: f32):
+          %11 = arith.addf %in, %in_0 : f32
+          %12 = arith.maximumf %11, %cst : f32
+          linalg.yield %12 : f32
+        } -> tensor<128xf32>
+        iree_tensor_ext.dispatch.tensor.store %10, %3, offsets = [0], sizes = [128], strides = [1] : tensor<128xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<128xf32>>
+        return
+      }
+    }
+  }
+  stream.executable private @predict_dispatch_1 {
+    stream.executable.export public @predict_dispatch_1_vecmat_10x128_f32 workgroups() -> (index, index, index) {
+      %x, %y, %z = iree_tensor_ext.dispatch.workgroup_count_from_slice()
+      stream.return %x, %y, %z : index, index, index
+    }
+    builtin.module {
+      func.func @predict_dispatch_1_vecmat_10x128_f32(%arg0: !stream.binding, %arg1: !stream.binding, %arg2: !stream.binding) {
+        %cst = arith.constant dense<[-0.11818973, 0.115988247, 0.0210834835, -0.0308276638, 0.0101165017, 0.119799189, 0.00523598073, 0.117924452, -0.217200637, -0.0239296928]> : tensor<10xf32>
+        %cst_0 = arith.constant 0.000000e+00 : f32
+        %c0 = arith.constant 0 : index
+        %0 = stream.binding.subspan %arg0[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<128xf32>>
+        %1 = stream.binding.subspan %arg1[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<128x10xf32>>
+        %2 = stream.binding.subspan %arg2[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<10xf32>>
+        %3 = iree_tensor_ext.dispatch.tensor.load %0, offsets = [0], sizes = [128], strides = [1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<128xf32>> -> tensor<128xf32>
+        %4 = iree_tensor_ext.dispatch.tensor.load %1, offsets = [0, 0], sizes = [128, 10], strides = [1, 1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<128x10xf32>> -> tensor<128x10xf32>
+        %5 = tensor.empty() : tensor<10xf32>
+        %6 = linalg.fill ins(%cst_0 : f32) outs(%5 : tensor<10xf32>) -> tensor<10xf32>
+        %7 = linalg.vecmat ins(%3, %4 : tensor<128xf32>, tensor<128x10xf32>) outs(%6 : tensor<10xf32>) -> tensor<10xf32>
+        %8 = linalg.generic {indexing_maps = [#map, #map, #map], iterator_types = ["parallel"]} ins(%7, %cst : tensor<10xf32>, tensor<10xf32>) outs(%5 : tensor<10xf32>) {
+        ^bb0(%in: f32, %in_1: f32, %out: f32):
+          %9 = arith.addf %in, %in_1 : f32
+          linalg.yield %9 : f32
+        } -> tensor<10xf32>
+        iree_tensor_ext.dispatch.tensor.store %8, %2, offsets = [0], sizes = [10], strides = [1] : tensor<10xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<10xf32>>
+        return
+      }
+    }
+  }
+  stream.executable private @predict_dispatch_2 {
+    stream.executable.export public @predict_dispatch_2_softmax_1x10xf32_dispatch_tensor_store workgroups() -> (index, index, index) {
+      %x, %y, %z = iree_tensor_ext.dispatch.workgroup_count_from_slice()
+      stream.return %x, %y, %z : index, index, index
+    }
+    builtin.module {
+      func.func @predict_dispatch_2_softmax_1x10xf32_dispatch_tensor_store(%arg0: !stream.binding, %arg1: !stream.binding) {
+        %c0 = arith.constant 0 : index
+        %0 = stream.binding.subspan %arg0[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<readonly:tensor<1x10xf32>>
+        %1 = stream.binding.subspan %arg1[%c0] : !stream.binding -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<1x10xf32>>
+        %2 = iree_tensor_ext.dispatch.tensor.load %0, offsets = [0, 0], sizes = [1, 10], strides = [1, 1] : !iree_tensor_ext.dispatch.tensor<readonly:tensor<1x10xf32>> -> tensor<1x10xf32>
+        %3 = tensor.empty() : tensor<1x10xf32>
+        %4 = linalg.softmax dimension(1) ins(%2 : tensor<1x10xf32>) outs(%3 : tensor<1x10xf32>) -> tensor<1x10xf32>
+        iree_tensor_ext.dispatch.tensor.store %4, %1, offsets = [0, 0], sizes = [1, 10], strides = [1, 1] : tensor<1x10xf32> -> !iree_tensor_ext.dispatch.tensor<writeonly:tensor<1x10xf32>>
+        return
+      }
+    }
+  }
+  util.func public @predict(%arg0: !hal.buffer_view) -> !hal.buffer_view attributes {iree.abi.stub, iree.reflection = {abi = "sip", abiv = 1 : i32, iree.abi.declaration = "sync func @predict(%input0: tensor<1x28x28x1xf32>) -> (%output0: tensor<1x10xf32>)", sip = "I8!S5!k0_0R3!_0"}} {
+    %c401408 = arith.constant 401408 : index
+    %c5120 = arith.constant 5120 : index
+    %c1 = arith.constant 1 : index
+    %c28 = arith.constant 28 : index
+    %c3136 = arith.constant 3136 : index
+    %c512 = arith.constant 512 : index
+    %c0 = arith.constant 0 : index
+    %c40 = arith.constant 40 : index
+    %__constant_tensor_128x10xf32__timepoint = util.global.load @__constant_tensor_128x10xf32__timepoint : !stream.timepoint
+    %__constant_tensor_128x10xf32__timepoint_0 = util.global.load @__constant_tensor_128x10xf32__timepoint : !stream.timepoint
+    %__constant_tensor_128x10xf32__timepoint_1 = util.global.load @__constant_tensor_128x10xf32__timepoint : !stream.timepoint
+    %__constant_tensor_128x10xf32 = util.global.load immutable @__constant_tensor_128x10xf32 : !stream.resource<constant>
+    %__constant_tensor_128xf32 = util.global.load immutable @__constant_tensor_128xf32 : !stream.resource<constant>
+    %__constant_tensor_784x128xf32 = util.global.load immutable @__constant_tensor_784x128xf32 : !stream.resource<constant>
+    %element_type_f32 = hal.element_type<f32> : i32
+    %dense_row_major = hal.encoding_type<dense_row_major> : i32
+    hal.buffer_view.assert<%arg0 : !hal.buffer_view> message("input0") shape([%c1, %c28, %c28, %c1]) type(%element_type_f32) encoding(%dense_row_major)
+    %0 = stream.tensor.import on(#hal.device.affinity<@__device_0>) %arg0 : !hal.buffer_view -> tensor<1x28x28x1xf32> in !stream.resource<external>{%c3136}
+    %1 = stream.timepoint.join max(%__constant_tensor_128x10xf32__timepoint, %__constant_tensor_128x10xf32__timepoint_0, %__constant_tensor_128x10xf32__timepoint_1) => !stream.timepoint
+    %c0_2 = arith.constant 0 : index
+    %result, %result_timepoint = stream.resource.alloca uninitialized on(#hal.device.affinity<@__device_0>) await(%1) => !stream.resource<external>{%c40} => !stream.timepoint
+    %2:3 = stream.resource.pack on(#hal.device.affinity<@__device_0>) slices({
+      [0, 1] = %c512,
+      [1, 2] = %c40
+    }) : index
+    %result_3, %result_timepoint_4 = stream.resource.alloca uninitialized on(#hal.device.affinity<@__device_0>) await(%1) => !stream.resource<transient>{%2#0} => !stream.timepoint
+    %3 = stream.timepoint.join max(%1, %result_timepoint, %result_timepoint_4) => !stream.timepoint
+    %4 = stream.cmd.execute on(#hal.device.affinity<@__device_0>) await(%3) => with(%0 as %arg1: !stream.resource<external>{%c3136}, %__constant_tensor_784x128xf32 as %arg2: !stream.resource<constant>{%c401408}, %__constant_tensor_128xf32 as %arg3: !stream.resource<constant>{%c512}, %__constant_tensor_128x10xf32 as %arg4: !stream.resource<constant>{%c5120}, %result as %arg5: !stream.resource<external>{%c40}, %result_3 as %arg6: !stream.resource<transient>{%2#0}) {
+      stream.cmd.dispatch @predict_dispatch_0::@predict_dispatch_0_vecmat_128x784_f32 {
+        ro %arg1[%c0 for %c3136] : !stream.resource<external>{%c3136},
+        ro %arg2[%c0 for %c401408] : !stream.resource<constant>{%c401408},
+        ro %arg3[%c0 for %c512] : !stream.resource<constant>{%c512},
+        wo %arg6[%2#1 for %c512] : !stream.resource<transient>{%2#0}
+      }
+      stream.cmd.dispatch @predict_dispatch_1::@predict_dispatch_1_vecmat_10x128_f32 {
+        ro %arg6[%2#1 for %c512] : !stream.resource<transient>{%2#0},
+        ro %arg4[%c0 for %c5120] : !stream.resource<constant>{%c5120},
+        wo %arg6[%2#2 for %c40] : !stream.resource<transient>{%2#0}
+      }
+      stream.cmd.dispatch @predict_dispatch_2::@predict_dispatch_2_softmax_1x10xf32_dispatch_tensor_store {
+        ro %arg6[%2#2 for %c40] : !stream.resource<transient>{%2#0},
+        wo %arg5[%c0_2 for %c40] : !stream.resource<external>{%c40}
+      }
+    } => !stream.timepoint
+    %5 = stream.resource.dealloca on(#hal.device.affinity<@__device_0>) await(%4) => %result_3 : !stream.resource<transient>{%2#0} => !stream.timepoint
+    %6 = stream.timepoint.join max(%5, %4) => !stream.timepoint
+    %7 = stream.timepoint.await %6 => %result : !stream.resource<external>{%c40}
+    %8 = stream.tensor.export on(#hal.device.affinity<@__device_0>) %7 : tensor<1x10xf32> in !stream.resource<external>{%c40} -> !hal.buffer_view
+    util.return %8 : !hal.buffer_view
+  }
+}
+
+
+
+// ===== EXAMPLE: what this pass does (mnist) =====
+// IN SHORT: put all weights into one buffer.
+//
+// CONCEPT:
+//   Packing means putting many small pieces into one big buffer, each at its own offset.
+//   The device then allocates and loads one block instead of many.
+//
+// BEFORE:
+//   %w0, %w1, %w2 = stream.resource.constants : {5120 bytes}, {512 bytes}, {401408 bytes}
+//
+// AFTER:
+//   %all = util.buffer.constant : 407040 bytes              // one buffer for all weights
+//   %w0 = stream.resource.subview %all[0]      -> {5120}
+//   %w1 = stream.resource.subview %all[5120]   -> {512}
+//   %w2 = stream.resource.subview %all[5632]   -> {401408}
+//
+// WHAT CHANGED:
+//   1. Three separate weight buffers became one buffer of 407040 bytes.
+//   2. Each weight is now a subview: a piece of that buffer, starting at its own offset.
+//
+// WHY IT CHANGED:
+//   - One big buffer needs one allocation and one load. Three buffers need three of each.

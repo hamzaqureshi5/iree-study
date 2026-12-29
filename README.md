@@ -4,7 +4,7 @@
 
 - IREE source in `~/iree`, at commit `28336c8bc0`. Pass names and their order can change in other versions.
 - Build it with `./build.sh`. The tools go to `~/iree-build`.
-- The pass files of `small` are in `out/small/`, so you can read them without building IREE.
+- The pass files of all four models are in `out/`, so you can read them without building IREE.
 
 One script does everything:
 
@@ -17,7 +17,7 @@ One script does everything:
 | --- | --- |
 | `docs/` | Guides. Start with `flow.md`, then `flow-passes.md` and `flow-cuda.md`. For stream: `stream-passes.md` and `stream-claude.md`. For HAL: `hal-claude.md`. For the VM: `vm-claude.md`. For the runtime: `runtime-claude.md` |
 | `models/` | The input models. `mnist` comes from `~/iree/samples/models/` |
-| `out/` | Everything `run.sh` generates. Safe to delete, so don't keep notes here. Only `small` is in git. |
+| `out/` | Everything `run.sh` generates. Safe to delete, so don't keep notes here. The `.vmfb` files are not in git. |
 
 Each run replaces its own folder, `out/<model>/<target>/`:
 
