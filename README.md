@@ -15,7 +15,7 @@ One script does everything:
 
 | Item | Contents |
 | --- | --- |
-| `docs/` | Guides. Start with `flow.md`, then `flow-passes.md` and `flow-cuda.md`. For stream: `stream-passes.md` and `stream-claude.md`. For HAL: `hal-claude.md`. For the VM: `vm-claude.md`. For the runtime: `runtime-claude.md` |
+| `docs/` | Guides. Start with `flow.md`, then `flow-passes.md` and `flow-cuda.md`. For stream: `stream-passes.md` and `stream-claude.md`. For HAL: `hal-claude.md`. For the VM: `vm-claude.md`. For the runtime: the folder `runtime/`, start with its `README.md` |
 | `models/` | The input models. `mnist` comes from `~/iree/samples/models/` |
 | `out/` | Everything `run.sh` generates. Safe to delete, so don't keep notes here. The `.vmfb` files are not in git. |
 
