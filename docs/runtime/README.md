@@ -33,6 +33,12 @@ R1 load file ▶ R2 device ▶ R3 link ▶ R4 @__init ▶ R5 @main ▶ R6 queue 
 | [4-runtime-log.md](4-runtime-log.md) | how to read `runtime.log` |
 | [5-block-a-setup.md](5-block-a-setup.md) | R1 to R3: file, device, link |
 | [6-cpu-driver.md](6-cpu-driver.md) | the files of the CPU driver, from `--device` to the command buffer |
+| [vtable.md](vtable.md) | how one HAL call reaches the CPU or the CUDA driver |
+| [vm-calls.md](vm-calls.md) | `vm.call` and the other VM operations |
+| [command-buffer.md](command-buffer.md) | **the command buffer from stream to the kernel run** |
+| [local-sync.md](local-sync.md) | the simplest driver: wait, run, signal on one thread |
+| [driver-general.md](driver-general.md) | what every device driver needs: CPU, CUDA, AMD, NPU |
+| [roadmap.md](roadmap.md) | **the tree with your progress, and the details of each topic** |
 
 ## Plan
 

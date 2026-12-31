@@ -10,7 +10,7 @@ A HAL driver is the code for one kind of device. The CPU driver is in
 - [x] `task_driver.c`
 - [x] `task_device.c`
 - [x] `block_command_buffer.c`
-- [ ] `task_semaphore.c`
+- [x] `task_semaphore.c`
 - [ ] `task_queue.c`
 
 ## The parts
@@ -166,6 +166,27 @@ run kernel main_dispatch_0
 
 `@main` says which buffers these are. It is like a C function: the list has parameters,
 and `@main` gives the arguments. So one list works for every input.
+
+## `task_semaphore.c` (145 lines)
+
+A semaphore is a number that only goes up. A fence says "wait until this number reaches a value".
+
+| Function | Line | What it does |
+|---|---|---|
+| `create` | 32 | makes the semaphore with a start value |
+| `query` | 79 | reads the number, without waiting |
+| `signal` | 93 | raises the number, then wakes everyone who waited for that value |
+| `wait` | 107 | blocks the calling thread until the value is reached |
+
+There are two ways to wait:
+
+| Who | How |
+|---|---|
+| `hal.fence.await` in `@main` | `wait`: the thread stops |
+| the queue | a callback at a value (a *timepoint*): no thread stops |
+
+If the work fails, the semaphore stores the error, so everyone who waits gets the error too.
+The file is short because the common code in `async/semaphore.h` does most of the work.
 
 ## Questions and answers
 

@@ -52,19 +52,6 @@ All paths are in `~/iree/runtime/src/iree/`.
 | R6 | `hal/drivers/local_task/task_queue.c` | the biggest file, read it last |
 | R7 | `hal/drivers/local_task/block_processor.c` | `iree_hal_cmd_execute_dispatch_tile` |
 
-## How to read the files
-
-| File | Meaning |
-|---|---|
-| `*.h` | the interface, with good comments. **Read this first** |
-| `*.c` | the code |
-| `api.h` | includes all public headers of a folder |
-| `*_test.cc` | tests, which are also small usage examples |
-| `cts/` | tests that every driver must pass |
-| `BUILD.bazel`, `CMakeLists.txt` | build files, skip |
-
-Function names tell you the folder: `iree_vm_context_create...` is in `vm/context.c`,
-and `iree_hal_cuda_...` is in `hal/drivers/cuda/`.
 
 ## Where to start
 
